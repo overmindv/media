@@ -155,14 +155,35 @@ make build
 
 Внутренний API описан в [docs/api.md](docs/api.md). Все endpoints требуют `X-Media-Service-Token`. Gateway и Users используют разные tokens; пользовательский контекст принимается только от gateway в `X-User-ID` и `X-User-Roles`.
 
-## Jet: общая конвенция OVM-341
+## Jet
 
-Jet закреплён в `go.mod` на `v2.15.0`; CLI объявлен через `tool` и запускается
-командой `go tool jet`. Это сохраняет версию при `go mod tidy` до переноса SQL.
-Перевод repository на сгенерированные таблицы выполняется отдельно в OVM-347.
-Модели читаются из live-схемы БД владельца после миграций, коммитятся и не
-редактируются вручную. Целевой каталог: `internal/adapter/postgres/generated`.
-Сервисный `make jet-generate` и drift gate добавляются при переносе SQL;
-в OVM-341 рабочий эталон генерации и `make jet-check` реализованы в Parker.
+PostgreSQL-запросы Media строятся по таблицам Jet из
+`internal/adapter/postgres/generated`. Репозиторий использует `FromSchema("")`
+и сохраняет выполнение, транзакции и чтение результатов через pgx. Версии
+библиотеки и CLI закреплены в `go.mod` на `v2.15.0`. Генератор
+`internal/cmd/jetgen` читает схему PostgreSQL через библиотеку той же версии.
 
-Порядок генерации и проверки дрейфа: [конвенция Jet](https://github.com/overmindv/docs/blob/main/architecture/jet-generation.md).
+Для генерации подними локальную PostgreSQL 17 из `compose.jet.yaml` и
+примени миграции. Этот fixture слушает только `127.0.0.1:55444`.
+
+```sh
+make jet-db
+export JET_DATABASE_DSN='postgres://media_jet_test@127.0.0.1:55444/media_jet_test?sslmode=disable'
+make jet-generate
+make jet-check
+```
+
+`make jet-generate` готовит файлы во временном каталоге и обновляет модели
+после проверки результата. `make jet-check` сравнивает очередную генерацию
+с артефактом и завершает работу с ошибкой при дрейфе. Имя БД не входит в
+пути пакетов. Применяй изменения схемы миграциями, затем регенерируй и
+коммить модели вместе с ними. CI проверяет дрейф на выделенной БД.
+
+Узкие дополнения к Jet сохраняют типизацию UUID и массивов в параметрах
+pgx, `statement_timestamp()` и `make_interval` для lease, `COLLATE "C"` для
+reconcile, `ARRAY(SELECT …)` для ключей очистки и явный `AS MATERIALIZED` для
+ограниченных выборок. Константы статуса остаются литералами там, где
+PostgreSQL использует частичные индексы очереди и дедупликации. SQL миграций
+содержит DDL, индексы и триггер квоты.
+
+Порядок генерации и проверки дрейфа описан в [общей конвенции Jet](https://github.com/overmindv/docs/blob/main/architecture/jet-generation.md).
