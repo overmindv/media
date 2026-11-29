@@ -4,10 +4,13 @@ package repository
 
 import (
 	"context"
+	"errors"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/overmindv/media/internal/domain"
 	"github.com/overmindv/media/internal/testutil"
 )
@@ -107,5 +110,48 @@ func TestPostgresCreateUploadRollsBackWithoutSession(t *testing.T) {
 	}
 	if files != 0 {
 		t.Fatalf("files after rollback = %d; want 0", files)
+	}
+}
+
+func TestPostgresListFilePaginationAndTypes(t *testing.T) {
+	repo := componentRepository(t)
+	ctx := t.Context()
+	file, session := uploadFixture()
+	file.ID = strings.ToUpper(file.ID)
+	file.OwnerUserID = strings.ToUpper(file.OwnerUserID)
+	file.SizeBytes = 1<<33 + 17
+	session.FileID, session.ExpectedSize = file.ID, file.SizeBytes
+	quota := testutil.UploadQuota()
+	quota.MaxBytes = 1 << 36
+	if err := repo.CreateUpload(ctx, file, session, quota); err != nil {
+		t.Fatal(err)
+	}
+	page, err := repo.ListFiles(ctx, file.OwnerUserID, "", 1, 0)
+	if err != nil || len(page.Items) != 1 {
+		t.Fatalf("list files: items=%d: %v", len(page.Items), err)
+	}
+	got := page.Items[0]
+	if got.ID != strings.ToLower(file.ID) || got.SizeBytes != file.SizeBytes || got.DeletedAt != nil {
+		t.Fatalf("unexpected file: %+v", got)
+	}
+	if got.CreatedAt.UnixMicro() != file.CreatedAt.UnixMicro() {
+		t.Fatalf("creation timestamp changed: got %s, want %s", got.CreatedAt, file.CreatedAt)
+	}
+	empty, err := repo.ListFiles(ctx, file.OwnerUserID, "", 0, 0)
+	if err != nil || len(empty.Items) != 0 {
+		t.Fatalf("zero limit: items=%d: %v", len(empty.Items), err)
+	}
+	for _, tc := range []struct {
+		limit, offset int
+		code          string
+	}{
+		{limit: -1, offset: 0, code: "2201W"},
+		{limit: 1, offset: -1, code: "2201X"},
+	} {
+		_, err := repo.ListFiles(ctx, file.OwnerUserID, "", tc.limit, tc.offset)
+		var pgErr *pgconn.PgError
+		if !errors.As(err, &pgErr) || pgErr.Code != tc.code {
+			t.Errorf("limit %d offset %d: got %v, want SQLSTATE %s", tc.limit, tc.offset, err, tc.code)
+		}
 	}
 }

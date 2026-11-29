@@ -89,6 +89,35 @@ func TestJobLeaseReclaimFencesOldWorker(t *testing.T) {
 	}
 }
 
+func TestFinishLeaseUsesCurrentStatementTime(t *testing.T) {
+	repo := componentRepository(t)
+	ctx := t.Context()
+	file := completeFixture(t, repo)
+	job := claimForFile(t, repo, file.ID, "scan_and_process")
+	var oneStatement bool
+	err := repo.pool.QueryRow(ctx, `
+		SELECT locked_at = updated_at AND lease_until - locked_at = make_interval(secs => $2)
+		FROM media_jobs WHERE id=$1`, job.ID, JobLease.Seconds()).Scan(&oneStatement)
+	if err != nil || !oneStatement {
+		t.Fatalf("claim timestamps must use the same statement time: %v", err)
+	}
+	tx, err := repo.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, `UPDATE media_jobs
+		SET lease_until=transaction_timestamp()+interval '20 milliseconds' WHERE id=$1`, job.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(ctx, "SELECT pg_sleep(0.03)"); err != nil {
+		t.Fatal(err)
+	}
+	if err := finishJob(ctx, tx, job); !errors.Is(err, ErrLeaseLost) {
+		t.Fatalf("finalizing with an expired lease: got %v, want %v", err, ErrLeaseLost)
+	}
+}
+
 func TestPurgeTombstonePreventsReuse(t *testing.T) {
 	repo := componentRepository(t)
 	first := completeFixture(t, repo)
