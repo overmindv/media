@@ -6,35 +6,35 @@ import (
 	"fmt"
 	"net/http"
 
+	pg "github.com/go-jet/jet/v2/postgres"
 	"github.com/jackc/pgx/v5"
 	"github.com/overmindv/media/internal/apperror"
 	"github.com/overmindv/media/internal/domain"
 )
 
 func (r *Postgres) PublishedAttachmentKey(ctx context.Context, ref domain.PublishedAttachmentRef) (string, error) {
-	const query = `
-		SELECT CASE WHEN f.purpose = 'content_image' THEN COALESCE(preview.object_key, '')
-		       WHEN b.object_key LIKE 'originals/verified/%' THEN b.object_key ELSE '' END
-		FROM resource_binding_versions v
-		JOIN file_bindings fb ON fb.entity_id = v.entity_id AND fb.entity_type = v.scope
-		JOIN files f ON f.id = fb.file_id
-		JOIN blobs b ON b.id = f.blob_id
-		LEFT JOIN LATERAL (
-			SELECT p.object_key FROM blob_variants p
-			WHERE f.purpose = 'content_image' AND p.blob_id = b.id AND p.format = 'webp'
-			  AND p.name IN ('w128', 'w320', 'w768', 'w1440')
-			  AND p.object_key LIKE CASE WHEN b.visibility = 'public'
-			      THEN $4 ELSE 'variants/private/%' END
-			  AND p.object_key LIKE '%.webp'
-			ORDER BY p.width DESC, p.name LIMIT 1
-		) preview ON true
-		WHERE v.scope = 'content_revision' AND v.entity_id = $2 AND v.resource_id = $1 AND v.version > 0
-		  AND fb.service_name = 'content' AND fb.file_id = $3 AND fb.deleted_at IS NULL
-		  AND f.purpose IN ('content_image', 'attachment', 'archive')
-		  AND f.status = 'ready' AND f.deleted_at IS NULL AND f.visibility = b.visibility
-		  AND b.scan_status = 'clean' AND b.scan_verified AND b.deleted_at IS NULL`
+	publicPrefix := pg.Text(domain.PublicVariantPrefix + "%")
+	prefix := pg.CASE().WHEN(blobs.Visibility.EQ(public)).THEN(publicPrefix).ELSE(pg.Text("variants/private/%"))
+	preview := pg.LATERAL(pg.SELECT(variants.ObjectKey).FROM(variants).
+		WHERE(pg.AND(files.Purpose.EQ(contentImage), variants.BlobID.EQ(blobs.ID), variants.Format.EQ(webp),
+			variants.Name.IN(pg.Text("w128"), pg.Text("w320"), pg.Text("w768"), pg.Text("w1440")),
+			variants.ObjectKey.LIKE(pg.StringExp(prefix)), variants.ObjectKey.LIKE(pg.Text("%.webp")))).
+		ORDER_BY(variants.Width.DESC(), variants.Name.ASC()).LIMIT(1)).AS("preview")
+	objectKey := pg.CASE().
+		WHEN(files.Purpose.EQ(contentImage)).THEN(pg.COALESCE(variants.ObjectKey.From(preview), pg.Text(""))).
+		WHEN(blobs.ObjectKey.LIKE(pg.Text("originals/verified/%"))).THEN(blobs.ObjectKey).
+		ELSE(pg.Text(""))
+	stmt := pg.SELECT(objectKey).
+		FROM(versions.INNER_JOIN(bindings, pg.AND(bindings.EntityID.EQ(versions.EntityID), bindings.EntityType.EQ(versions.Scope))).
+			INNER_JOIN(files, files.ID.EQ(bindings.FileID)).INNER_JOIN(blobs, blobs.ID.EQ(files.BlobID)).
+			LEFT_JOIN(preview, pg.Bool(true))).
+		WHERE(pg.AND(versions.Scope.EQ(revisionScope), versions.EntityID.EQ(uuidParam(ref.RevisionID)),
+			versions.ResourceID.EQ(uuidParam(ref.MaterialID)), versions.Version.GT(pg.Int64(0)),
+			bindings.ServiceName.EQ(contentService), bindings.FileID.EQ(uuidParam(ref.FileID)), bindings.DeletedAt.IS_NULL(),
+			files.Purpose.IN(contentImage, attachment, archive), files.Status.EQ(fileReady), files.DeletedAt.IS_NULL(),
+			files.Visibility.EQ(blobs.Visibility), blobs.ScanStatus.EQ(cleanScan), blobs.ScanVerified, blobs.DeletedAt.IS_NULL()))
 	var key string
-	err := r.pool.QueryRow(ctx, query, ref.MaterialID, ref.RevisionID, ref.FileID, domain.PublicVariantPrefix+"%").Scan(&key)
+	err := queryRow(ctx, r.pool, stmt).Scan(&key)
 	if errors.Is(err, pgx.ErrNoRows) || (err == nil && key == "") {
 		return "", apperror.New(apperror.FileNotFound, "вложение недоступно", http.StatusNotFound)
 	}

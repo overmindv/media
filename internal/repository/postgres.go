@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"time"
 
+	pg "github.com/go-jet/jet/v2/postgres"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -35,8 +36,9 @@ func (r *Postgres) Ping(ctx context.Context) error {
 
 func (r *Postgres) ActiveSize(ctx context.Context, ownerUserID string) (int64, error) {
 	var size int64
-	if err := r.pool.QueryRow(ctx, `
-        SELECT COALESCE((SELECT used_bytes FROM media_user_quota WHERE owner_user_id=$1),0)`, ownerUserID).Scan(&size); err != nil {
+	stmt := pg.SELECT(pg.COALESCE(scalar(pg.SELECT(quotas.UsedBytes).FROM(quotas).
+		WHERE(quotas.OwnerUserID.EQ(uuidParam(ownerUserID)))), pg.Int64(0)))
+	if err := queryRow(ctx, r.pool, stmt).Scan(&size); err != nil {
 		return 0, fmt.Errorf("получить active media size: %w", err)
 	}
 
@@ -53,13 +55,15 @@ func (r *Postgres) CreateUpload(ctx context.Context, file domain.File, session d
 	if expireErr := expireUploadIntents(ctx, tx, file.OwnerUserID); expireErr != nil {
 		return expireErr
 	}
-	if _, initErr := tx.Exec(ctx, `INSERT INTO media_user_quota(owner_user_id) VALUES($1) ON CONFLICT DO NOTHING`, file.OwnerUserID); initErr != nil {
+	initQuota := quotas.INSERT(quotas.OwnerUserID).VALUES(file.OwnerUserID).ON_CONFLICT().DO_NOTHING()
+	if _, initErr := exec(ctx, tx, initQuota); initErr != nil {
 		return initErr
 	}
 	var used int64
 	var multipart int
-	if lockErr := tx.QueryRow(ctx, `SELECT used_bytes,multipart_sessions FROM media_user_quota
-        WHERE owner_user_id=$1 FOR UPDATE`, file.OwnerUserID).Scan(&used, &multipart); lockErr != nil {
+	lockQuota := pg.SELECT(quotas.UsedBytes, quotas.MultipartSessions).FROM(quotas).
+		WHERE(quotas.OwnerUserID.EQ(uuidParam(file.OwnerUserID))).FOR(pg.UPDATE())
+	if lockErr := queryRow(ctx, tx, lockQuota).Scan(&used, &multipart); lockErr != nil {
 		return lockErr
 	}
 	var denied error
@@ -76,26 +80,21 @@ func (r *Postgres) CreateUpload(ctx context.Context, file domain.File, session d
 
 		return denied
 	}
-	_, err = tx.Exec(ctx, `
-        INSERT INTO files (
-            id, owner_user_id, purpose, visibility, original_name, declared_content_type,
-            size_bytes, checksum_sha256, status, created_at, updated_at, upload_expires_at, upload_multipart
-        ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
-		file.ID, file.OwnerUserID, file.Purpose, file.Visibility, file.OriginalName,
-		file.DeclaredContentType, file.SizeBytes, file.ChecksumSHA256, file.Status,
-		file.CreatedAt, file.UpdatedAt, session.ExpiresAt, session.Mode == domain.UploadModeMultipart,
-	)
-	if err != nil {
+	insertFile := files.INSERT(files.ID, files.OwnerUserID, files.Purpose, files.Visibility, files.OriginalName,
+		files.DeclaredContentType, files.SizeBytes, files.ChecksumSha256, files.Status,
+		files.CreatedAt, files.UpdatedAt, files.UploadExpiresAt, files.UploadMultipart).
+		VALUES(file.ID, file.OwnerUserID, file.Purpose, file.Visibility, file.OriginalName,
+			file.DeclaredContentType, file.SizeBytes, file.ChecksumSHA256, file.Status,
+			file.CreatedAt, file.UpdatedAt, session.ExpiresAt, session.Mode == domain.UploadModeMultipart)
+	if _, err = exec(ctx, tx, insertFile); err != nil {
 		return fmt.Errorf("вставить файл: %w", err)
 	}
-	_, err = tx.Exec(ctx, `
-        INSERT INTO upload_sessions (
-            file_id, mode, bucket, object_key, multipart_id, expected_size,
-            checksum_sha256, content_type, expires_at, part_size
-        ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
-		session.FileID, session.Mode, session.Bucket, session.ObjectKey, session.MultipartID,
-		session.ExpectedSize, session.Checksum, session.ContentType, session.ExpiresAt, session.PartSize,
-	)
+	insertSession := sessions.INSERT(sessions.FileID, sessions.Mode, sessions.Bucket, sessions.ObjectKey,
+		sessions.MultipartID, sessions.ExpectedSize, sessions.ChecksumSha256, sessions.ContentType,
+		sessions.ExpiresAt, sessions.PartSize).
+		VALUES(session.FileID, session.Mode, session.Bucket, session.ObjectKey, session.MultipartID,
+			session.ExpectedSize, session.Checksum, session.ContentType, session.ExpiresAt, session.PartSize)
+	_, err = exec(ctx, tx, insertSession)
 	if err != nil {
 		return fmt.Errorf("вставить upload-сессию: %w", err)
 	}
@@ -107,27 +106,27 @@ func (r *Postgres) CreateUpload(ctx context.Context, file domain.File, session d
 }
 
 func expireUploadIntents(ctx context.Context, tx pgx.Tx, ownerID string) error {
-	_, err := tx.Exec(ctx, `
-        WITH expired AS MATERIALIZED (
-            SELECT id FROM files WHERE owner_user_id=$1 AND status='pending_upload' AND deleted_at IS NULL
-              AND upload_expires_at<=statement_timestamp()
-             ORDER BY upload_expires_at,id LIMIT 100 FOR UPDATE SKIP LOCKED
-        ), released AS (
-            UPDATE files f SET status='rejected',failure_code=$2,updated_at=NOW()
-              FROM expired e WHERE f.id=e.id RETURNING f.id
-        )
-        INSERT INTO outbox_events(id,aggregate_type,aggregate_id,event_type,payload)
-        SELECT gen_random_uuid(),'file',id,'file.rejected',jsonb_build_object('file_id',id::text,'code',$2::text)
-          FROM released`, ownerID, apperror.UploadExpired)
+	expiredID := pg.StringColumn("id")
+	expired := pg.CTE("expired", expiredID).AS(pg.SELECT(files.ID).FROM(files).
+		WHERE(pg.AND(files.OwnerUserID.EQ(uuidParam(ownerID)), files.Status.EQ(filePending),
+			files.DeletedAt.IS_NULL(), files.UploadExpiresAt.LT_EQ(statementTime))).
+		ORDER_BY(files.UploadExpiresAt.ASC(), files.ID.ASC()).LIMIT(100).FOR(pg.UPDATE().SKIP_LOCKED()))
+	code := pg.Text(apperror.UploadExpired)
+	releasedID := pg.StringColumn("id")
+	released := pg.CTE("released", releasedID).AS(files.UPDATE(files.Status, files.FailureCode, files.UpdatedAt).
+		SET(fileRejected, code, pg.NOW()).FROM(expired).WHERE(files.ID.EQ(expiredID)).
+		RETURNING(files.ID))
+	stmt := pg.WITH(expired, released)(rejectedEvent(released, releasedID, code))
+	_, err := exec(ctx, tx, firstCTEMaterialized{stmt})
 
 	return err
 }
 
 func lockQuotaBatch(ctx context.Context, tx pgx.Tx, fileIDs []string) error {
-	rows, err := tx.Query(ctx, `
-        SELECT q.owner_user_id FROM media_user_quota q
-         WHERE q.owner_user_id IN (SELECT owner_user_id FROM files WHERE id=ANY($1::uuid[]))
-         ORDER BY q.owner_user_id FOR UPDATE`, fileIDs)
+	owners := pg.SELECT(files.OwnerUserID).FROM(files).WHERE(files.ID.EQ(pg.ANY(uuidArray(fileIDs))))
+	stmt := pg.SELECT(quotas.OwnerUserID).FROM(quotas).WHERE(quotas.OwnerUserID.IN(owners)).
+		ORDER_BY(quotas.OwnerUserID.ASC()).FOR(pg.UPDATE())
+	rows, err := query(ctx, tx, stmt)
 	if err != nil {
 		return err
 	}
@@ -137,13 +136,14 @@ func lockQuotaBatch(ctx context.Context, tx pgx.Tx, fileIDs []string) error {
 }
 
 func (r *Postgres) SetMultipartID(ctx context.Context, fileID, uploadID string) error {
-	tag, err := r.pool.Exec(ctx, `
-        WITH active AS (
-            SELECT id FROM files WHERE id=$1 AND status='pending_upload' AND deleted_at IS NULL
-              AND upload_expires_at>statement_timestamp() FOR UPDATE
-        )
-        UPDATE upload_sessions s SET multipart_id=$2 FROM active a
-         WHERE s.file_id=a.id AND s.mode='multipart' AND s.multipart_id=''`, fileID, uploadID)
+	activeID := pg.StringColumn("id")
+	active := pg.CTE("active", activeID).AS(pg.SELECT(files.ID).FROM(files).
+		WHERE(pg.AND(files.ID.EQ(uuidParam(fileID)), files.Status.EQ(filePending),
+			files.DeletedAt.IS_NULL(), files.UploadExpiresAt.GT(statementTime))).FOR(pg.UPDATE()))
+	stmt := pg.WITH(active)(sessions.UPDATE(sessions.MultipartID).SET(pg.Text(uploadID)).FROM(active).
+		WHERE(pg.AND(sessions.FileID.EQ(activeID), sessions.Mode.EQ(pg.Text(string(domain.UploadModeMultipart))),
+			sessions.MultipartID.EQ(pg.Text("")))))
+	tag, err := exec(ctx, r.pool, stmt)
 	if err != nil {
 		return err
 	}
@@ -155,20 +155,18 @@ func (r *Postgres) SetMultipartID(ctx context.Context, fileID, uploadID string) 
 }
 
 func (r *Postgres) FailUploadIntent(ctx context.Context, fileID string) error {
-	_, err := r.pool.Exec(ctx, `UPDATE files SET status='rejected',failure_code=$2,updated_at=NOW()
-        WHERE id=$1 AND status='pending_upload' AND deleted_at IS NULL`, fileID, apperror.ProcessingFailed)
+	stmt := files.UPDATE(files.Status, files.FailureCode, files.UpdatedAt).
+		SET(fileRejected, pg.Text(apperror.ProcessingFailed), pg.NOW()).
+		WHERE(pg.AND(files.ID.EQ(uuidParam(fileID)), files.Status.EQ(filePending), files.DeletedAt.IS_NULL()))
+	_, err := exec(ctx, r.pool, stmt)
 
 	return err
 }
 
 // GetFile возвращает активный или soft-deleted файл по UUID.
 func (r *Postgres) GetFile(ctx context.Context, id string) (domain.File, error) {
-	row := r.pool.QueryRow(ctx, `
-        SELECT id, owner_user_id, purpose, visibility, original_name, declared_content_type,
-               detected_content_type, size_bytes, checksum_sha256, status, failure_code,
-               created_at, updated_at, deleted_at
-          FROM files WHERE id = $1`, id)
-	file, err := scanFile(row)
+	stmt := selectFile().WHERE(files.ID.EQ(uuidParam(id)))
+	file, err := scanFile(queryRow(ctx, r.pool, stmt))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.File{}, apperror.New(apperror.FileNotFound, "файл не найден", http.StatusNotFound)
 	}
@@ -181,10 +179,8 @@ func (r *Postgres) GetFile(ctx context.Context, id string) (domain.File, error) 
 
 // GetUploadSession возвращает upload-сессию файла.
 func (r *Postgres) GetUploadSession(ctx context.Context, fileID string) (domain.UploadSession, error) {
-	session, err := scanUploadSession(r.pool.QueryRow(ctx, `
-        SELECT file_id, mode, bucket, object_key, multipart_id, expected_size,
-               checksum_sha256, content_type, expires_at, completed_at, part_size
-          FROM upload_sessions WHERE file_id = $1`, fileID))
+	stmt := selectUploadSession().FROM(sessions).WHERE(sessions.FileID.EQ(uuidParam(fileID)))
+	session, err := scanUploadSession(queryRow(ctx, r.pool, stmt))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.UploadSession{}, apperror.New(apperror.FileNotFound, "upload-сессия не найдена", http.StatusNotFound)
 	}
@@ -209,20 +205,15 @@ func scanUploadSession(row scanner) (domain.UploadSession, error) {
 // GetObjectKey возвращает физический ключ готового blob.
 func (r *Postgres) GetObjectKey(ctx context.Context, fileID, variant string) (string, error) {
 	var key string
-	var err error
-	if variant == "" || variant == "original" {
-		err = r.pool.QueryRow(ctx, `
-            SELECT b.object_key FROM files f JOIN blobs b ON b.id=f.blob_id
-             WHERE f.id=$1 AND f.status='ready' AND b.deleted_at IS NULL
-               AND b.scan_status='clean' AND (b.scan_verified OR $2)`, fileID, r.allowUnscannedLocal).Scan(&key)
-	} else {
-		err = r.pool.QueryRow(ctx, `
-            SELECT v.object_key FROM files f
-              JOIN blobs b ON b.id=f.blob_id
-              JOIN blob_variants v ON v.blob_id=b.id AND v.name=$2
-             WHERE f.id=$1 AND f.status='ready' AND b.deleted_at IS NULL
-               AND b.scan_status='clean' AND (b.scan_verified OR $3)`, fileID, variant, r.allowUnscannedLocal).Scan(&key)
+	source := files.INNER_JOIN(blobs, blobs.ID.EQ(files.BlobID))
+	eligible := pg.AND(files.ID.EQ(uuidParam(fileID)), files.Status.EQ(fileReady),
+		blobs.DeletedAt.IS_NULL(), blobs.ScanStatus.EQ(cleanScan), blobs.ScanVerified.OR(pg.Bool(r.allowUnscannedLocal)))
+	stmt := pg.SELECT(blobs.ObjectKey).FROM(source).WHERE(eligible)
+	if variant != "" && variant != "original" {
+		stmt = pg.SELECT(variants.ObjectKey).FROM(source.INNER_JOIN(variants,
+			variants.BlobID.EQ(blobs.ID).AND(variants.Name.EQ(pg.Text(variant))))).WHERE(eligible)
 	}
+	err := queryRow(ctx, r.pool, stmt).Scan(&key)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", apperror.New(apperror.FileNotReady, "файл ещё не готов", http.StatusConflict)
 	}
@@ -240,10 +231,8 @@ func (r *Postgres) CompleteUpload(ctx context.Context, fileID string, verify fun
 		return domain.File{}, fmt.Errorf("начать complete upload: %w", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	file, err := scanFile(tx.QueryRow(ctx, `
-        SELECT id,owner_user_id,purpose,visibility,original_name,declared_content_type,
-               detected_content_type,size_bytes,checksum_sha256,status,failure_code,created_at,updated_at,deleted_at
-          FROM files WHERE id=$1 FOR UPDATE`, fileID))
+	lock := selectFile().WHERE(files.ID.EQ(uuidParam(fileID))).FOR(pg.UPDATE())
+	file, err := scanFile(queryRow(ctx, tx, lock))
 	if err != nil {
 		return domain.File{}, fmt.Errorf("lock complete upload: %w", err)
 	}
@@ -253,9 +242,9 @@ func (r *Postgres) CompleteUpload(ctx context.Context, fileID string, verify fun
 	if file.Status != domain.StatusPendingUpload {
 		return file, nil
 	}
-	session, err := scanUploadSession(tx.QueryRow(ctx, `
-        SELECT file_id,mode,bucket,object_key,multipart_id,expected_size,checksum_sha256,content_type,expires_at,completed_at,part_size
-          FROM upload_sessions WHERE file_id=$1 AND expires_at>statement_timestamp()`, fileID))
+	active := selectUploadSession().FROM(sessions).
+		WHERE(sessions.FileID.EQ(uuidParam(fileID)).AND(sessions.ExpiresAt.GT(statementTime)))
+	session, err := scanUploadSession(queryRow(ctx, tx, active))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.File{}, apperror.New(apperror.UploadExpired, "upload-сессия истекла", http.StatusGone)
 	}
@@ -266,24 +255,21 @@ func (r *Postgres) CompleteUpload(ctx context.Context, fileID string, verify fun
 	if err != nil {
 		return domain.File{}, err
 	}
-	err = tx.QueryRow(ctx, `
-        UPDATE files
-           SET status = 'quarantined', detected_content_type = $2, size_bytes = $3,
-               checksum_sha256 = $4, updated_at = NOW()
-         WHERE id = $1 RETURNING updated_at`, fileID, detectedType, session.ExpectedSize, session.Checksum).Scan(&file.UpdatedAt)
-	if err != nil {
+	updateFile := files.UPDATE(files.Status, files.DetectedContentType, files.SizeBytes, files.ChecksumSha256, files.UpdatedAt).
+		SET(fileQuarantined, pg.Text(detectedType), pg.Int64(session.ExpectedSize), pg.Text(session.Checksum), pg.NOW()).
+		WHERE(files.ID.EQ(uuidParam(fileID))).RETURNING(files.UpdatedAt)
+	if err = queryRow(ctx, tx, updateFile).Scan(&file.UpdatedAt); err != nil {
 		return domain.File{}, fmt.Errorf("обновить статус файла: %w", err)
 	}
-	if _, err := tx.Exec(ctx, `UPDATE upload_sessions SET completed_at = NOW() WHERE file_id = $1`, fileID); err != nil {
+	complete := sessions.UPDATE(sessions.CompletedAt).SET(pg.NOW()).WHERE(sessions.FileID.EQ(uuidParam(fileID)))
+	if _, err := exec(ctx, tx, complete); err != nil {
 		return domain.File{}, fmt.Errorf("завершить upload-сессию: %w", err)
 	}
-	if _, err := tx.Exec(ctx, `
-            INSERT INTO media_jobs (id, file_id, kind) VALUES ($1,$2,'scan_and_process')`, uuid.NewString(), fileID); err != nil {
+	scan := jobs.INSERT(jobs.ID, jobs.FileID, jobs.Kind).VALUES(uuid.NewString(), fileID, scanJob)
+	if _, err := exec(ctx, tx, scan); err != nil {
 		return domain.File{}, fmt.Errorf("создать media job: %w", err)
 	}
-	if _, err := tx.Exec(ctx, `
-            INSERT INTO outbox_events (id, aggregate_type, aggregate_id, event_type, payload)
-            VALUES ($1,'file',$2,'file.uploaded',jsonb_build_object('file_id',$2::uuid::text))`, uuid.NewString(), fileID); err != nil {
+	if _, err := exec(ctx, tx, fileEvent(fileID, "file.uploaded", fileIDPayload(fileID))); err != nil {
 		return domain.File{}, fmt.Errorf("создать outbox event: %w", err)
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -297,13 +283,10 @@ func (r *Postgres) CompleteUpload(ctx context.Context, fileID string, verify fun
 
 // ListFiles возвращает страницу файлов владельца.
 func (r *Postgres) ListFiles(ctx context.Context, ownerID, status string, limit, offset int) (domain.FileList, error) {
-	rows, err := r.pool.Query(ctx, `
-        SELECT id, owner_user_id, purpose, visibility, original_name, declared_content_type,
-               detected_content_type, size_bytes, checksum_sha256, status, failure_code,
-               created_at, updated_at, deleted_at
-          FROM files
-         WHERE owner_user_id = $1 AND deleted_at IS NULL AND ($2 = '' OR status = $2)
-         ORDER BY created_at DESC LIMIT $3 OFFSET $4`, ownerID, status, limit, offset)
+	stmt := selectFile().WHERE(pg.AND(files.OwnerUserID.EQ(uuidParam(ownerID)), files.DeletedAt.IS_NULL(),
+		pg.OR(pg.Text(status).EQ(pg.Text("")), files.Status.EQ(pg.Text(status))))).
+		ORDER_BY(files.CreatedAt.DESC()).OFFSET(int64(offset)).FETCH_FIRST(pg.Int(int64(limit))).ROWS_ONLY()
+	rows, err := query(ctx, r.pool, stmt)
 	if err != nil {
 		return domain.FileList{}, fmt.Errorf("получить список файлов: %w", err)
 	}
@@ -331,34 +314,33 @@ func (r *Postgres) SoftDeleteFile(ctx context.Context, id string, purgeAfter tim
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	var found bool
-	if err = tx.QueryRow(ctx, `SELECT true FROM files WHERE id=$1 AND deleted_at IS NULL FOR UPDATE`, id).Scan(&found); errors.Is(err, pgx.ErrNoRows) {
+	active := files.ID.EQ(uuidParam(id)).AND(files.DeletedAt.IS_NULL())
+	lock := pg.SELECT(pg.Bool(true)).FROM(files).WHERE(active).FOR(pg.UPDATE())
+	if err = queryRow(ctx, tx, lock).Scan(&found); errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	} else if err != nil {
 		return fmt.Errorf("заблокировать файл для удаления: %w", err)
 	}
 	var bound bool
-	if bindingErr := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM file_bindings WHERE file_id=$1 AND deleted_at IS NULL)`, id).Scan(&bound); bindingErr != nil {
+	if bindingErr := queryRow(ctx, tx, pg.SELECT(activeBinding(uuidParam(id)))).Scan(&bound); bindingErr != nil {
 		return fmt.Errorf("проверить bindings: %w", bindingErr)
 	}
 	if bound {
 		return apperror.New(apperror.FileInUse, "файл используется другой сущностью", http.StatusConflict)
 	}
-	command, err := tx.Exec(ctx, `
-        UPDATE files SET status='deleted', deleted_at=NOW(), purge_after=$2, updated_at=NOW()
-         WHERE id=$1 AND deleted_at IS NULL`, id, purgeAfter)
+	remove := files.UPDATE(files.Status, files.DeletedAt, files.PurgeAfter, files.UpdatedAt).
+		SET(fileDeleted, pg.NOW(), pg.TimestampzT(purgeAfter), pg.NOW()).WHERE(active)
+	command, err := exec(ctx, tx, remove)
 	if err != nil {
 		return fmt.Errorf("пометить файл удалённым: %w", err)
 	}
 	if command.RowsAffected() > 0 {
-		_, err = tx.Exec(ctx, `
-            INSERT INTO media_jobs (id,file_id,kind,available_at) VALUES ($1,$2,'purge',$3)`, uuid.NewString(), id, purgeAfter)
-		if err != nil {
+		purge := jobs.INSERT(jobs.ID, jobs.FileID, jobs.Kind, jobs.AvailableAt).
+			VALUES(uuid.NewString(), id, purgeJob, purgeAfter)
+		if _, err = exec(ctx, tx, purge); err != nil {
 			return fmt.Errorf("создать purge job: %w", err)
 		}
-		_, err = tx.Exec(ctx, `
-            INSERT INTO outbox_events (id,aggregate_type,aggregate_id,event_type,payload)
-            VALUES ($1,'file',$2::uuid,'file.deleted',jsonb_build_object('file_id',($2::uuid)::text))`, uuid.NewString(), id)
-		if err != nil {
+		if _, err = exec(ctx, tx, fileEvent(id, "file.deleted", fileIDPayload(id))); err != nil {
 			return fmt.Errorf("создать delete event: %w", err)
 		}
 	}
@@ -370,17 +352,15 @@ func (r *Postgres) SoftDeleteFile(ctx context.Context, id string, purgeAfter tim
 }
 
 // ResolvePublicFiles одним запросом возвращает ключи готовых публичных WebP.
-func (r *Postgres) ResolvePublicFiles(ctx context.Context, ids []string, variants []string) ([]domain.PublicFile, error) {
-	rows, err := r.pool.Query(ctx, `
-        SELECT f.id, v.name, v.object_key
-          FROM files f
-          JOIN blobs b ON b.id=f.blob_id
-          JOIN blob_variants v ON v.blob_id=b.id
-         WHERE f.id=ANY($1::uuid[]) AND f.status='ready' AND f.visibility='public'
-           AND f.purpose IN ('avatar','catalog_logo','content_image') AND b.visibility='public'
-           AND f.deleted_at IS NULL AND b.deleted_at IS NULL AND v.name=ANY($2::text[])
-           AND b.scan_status='clean' AND b.scan_verified
-           AND v.format='webp' AND v.object_key LIKE $3`, ids, variants, domain.PublicVariantPrefix+"%")
+func (r *Postgres) ResolvePublicFiles(ctx context.Context, ids []string, variantNames []string) ([]domain.PublicFile, error) {
+	stmt := pg.SELECT(files.ID, variants.Name, variants.ObjectKey).
+		FROM(files.INNER_JOIN(blobs, blobs.ID.EQ(files.BlobID)).INNER_JOIN(variants, variants.BlobID.EQ(blobs.ID))).
+		WHERE(pg.AND(files.ID.EQ(pg.ANY(uuidArray(ids))), files.Status.EQ(fileReady), files.Visibility.EQ(public),
+			files.Purpose.IN(avatar, catalogLogo, contentImage), blobs.Visibility.EQ(public),
+			files.DeletedAt.IS_NULL(), blobs.DeletedAt.IS_NULL(), variants.Name.EQ(pg.ANY(textArray(variantNames))),
+			blobs.ScanStatus.EQ(cleanScan), blobs.ScanVerified, variants.Format.EQ(webp),
+			variants.ObjectKey.LIKE(pg.Text(domain.PublicVariantPrefix+"%"))))
+	rows, err := query(ctx, r.pool, stmt)
 	if err != nil {
 		return nil, fmt.Errorf("разрешить public media files: %w", err)
 	}
@@ -427,12 +407,15 @@ func (r *Postgres) ReplaceAvatarBinding(ctx context.Context, userID string, file
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	// Общая блокировка с versioned endpoint закрывает гонку при переходе.
-	if _, err = tx.Exec(ctx, `INSERT INTO resource_binding_versions (scope,entity_id,resource_id,version)
-		VALUES ('user_avatar',$1,$1,0) ON CONFLICT DO NOTHING`, userID); err != nil {
+	versionKey := versions.Scope.EQ(avatarScope).AND(versions.EntityID.EQ(uuidParam(userID)))
+	ensure := versions.INSERT(versions.Scope, versions.EntityID, versions.ResourceID, versions.Version).
+		VALUES(avatarScope, userID, userID, 0).ON_CONFLICT().DO_NOTHING()
+	if _, err = exec(ctx, tx, ensure); err != nil {
 		return err
 	}
 	var version int64
-	if err = tx.QueryRow(ctx, `SELECT version FROM resource_binding_versions WHERE scope='user_avatar' AND entity_id=$1 FOR UPDATE`, userID).Scan(&version); err != nil {
+	lock := pg.SELECT(versions.Version).FROM(versions).WHERE(versionKey).FOR(pg.UPDATE())
+	if err = queryRow(ctx, tx, lock).Scan(&version); err != nil {
 		return err
 	}
 	if version > 0 {
@@ -440,15 +423,12 @@ func (r *Postgres) ReplaceAvatarBinding(ctx context.Context, userID string, file
 	}
 	if fileID != nil {
 		var exists bool
-		err = tx.QueryRow(ctx, `
-            SELECT true FROM files f JOIN blobs b ON b.id=f.blob_id
-            WHERE f.id=$1 AND f.owner_user_id=$2 AND f.purpose='avatar' AND f.visibility='public'
-              AND f.status='ready' AND f.deleted_at IS NULL AND b.deleted_at IS NULL
-              AND b.scan_status='clean' AND b.scan_verified
-              AND b.visibility='public'
-              AND EXISTS (SELECT 1 FROM blob_variants v WHERE v.blob_id=b.id
-                          AND v.format='webp' AND v.object_key LIKE $3)
-            FOR UPDATE OF f`, *fileID, userID, domain.PublicVariantPrefix+"%").Scan(&exists)
+		stmt := pg.SELECT(pg.Bool(true)).FROM(files.INNER_JOIN(blobs, blobs.ID.EQ(files.BlobID))).
+			WHERE(pg.AND(files.ID.EQ(uuidParam(*fileID)), files.OwnerUserID.EQ(uuidParam(userID)),
+				files.Purpose.EQ(avatar), files.Visibility.EQ(public), files.Status.EQ(fileReady),
+				files.DeletedAt.IS_NULL(), blobs.DeletedAt.IS_NULL(), blobs.ScanStatus.EQ(cleanScan), blobs.ScanVerified,
+				blobs.Visibility.EQ(public), hasPublicVariant(blobs.ID))).FOR(pg.UPDATE().OF(files))
+		err = queryRow(ctx, tx, stmt).Scan(&exists)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return apperror.New(apperror.FileNotReady, "аватар не готов или не принадлежит пользователю", http.StatusConflict)
 		}
@@ -456,23 +436,19 @@ func (r *Postgres) ReplaceAvatarBinding(ctx context.Context, userID string, file
 			return fmt.Errorf("проверить avatar file: %w", err)
 		}
 	}
-	_, err = tx.Exec(ctx, `
-        UPDATE file_bindings SET deleted_at=NOW()
-         WHERE service_name='users' AND entity_type='user_avatar' AND entity_id=$1
-           AND deleted_at IS NULL AND ($2::uuid IS NULL OR file_id<>$2)`, userID, fileID)
-	if err != nil {
+	target := pg.AND(bindings.ServiceName.EQ(usersService), bindings.EntityType.EQ(avatarScope),
+		bindings.EntityID.EQ(uuidParam(userID)), bindings.DeletedAt.IS_NULL())
+	remove := bindings.UPDATE(bindings.DeletedAt).SET(pg.NOW()).
+		WHERE(target.AND(pg.OR(uuidParam(fileID).IS_NULL(), bindings.FileID.NOT_EQ(uuidParam(fileID)))))
+	if _, err = exec(ctx, tx, remove); err != nil {
 		return fmt.Errorf("снять предыдущий avatar binding: %w", err)
 	}
 	if fileID != nil {
-		_, err = tx.Exec(ctx, `
-            INSERT INTO file_bindings (id,file_id,service_name,entity_type,entity_id,created_by)
-            SELECT $1,$2,'users','user_avatar',$3,$3
-             WHERE NOT EXISTS (
-                SELECT 1 FROM file_bindings
-                 WHERE file_id=$2 AND service_name='users' AND entity_type='user_avatar'
-                   AND entity_id=$3 AND deleted_at IS NULL
-             )`, uuid.NewString(), *fileID, userID)
-		if err != nil {
+		attach := bindings.INSERT(bindings.ID, bindings.FileID, bindings.ServiceName, bindings.EntityType, bindings.EntityID, bindings.CreatedBy).
+			QUERY(pg.SELECT(uuidParam(uuid.NewString()), uuidParam(*fileID), usersService, avatarScope, uuidParam(userID), uuidParam(userID)).
+				WHERE(pg.NOT(pg.EXISTS(pg.SELECT(pg.Int32(1)).FROM(bindings).
+					WHERE(target.AND(bindings.FileID.EQ(uuidParam(*fileID))))))))
+		if _, err = exec(ctx, tx, attach); err != nil {
 			return fmt.Errorf("создать avatar binding: %w", err)
 		}
 	}
@@ -497,4 +473,22 @@ func scanFile(row scanner) (domain.File, error) {
 	)
 
 	return file, err
+}
+
+func selectFile() pg.SelectStatement {
+	return pg.SELECT(files.ID, files.OwnerUserID, files.Purpose, files.Visibility, files.OriginalName,
+		files.DeclaredContentType, files.DetectedContentType, files.SizeBytes, files.ChecksumSha256,
+		files.Status, files.FailureCode, files.CreatedAt, files.UpdatedAt, files.DeletedAt).FROM(files)
+}
+
+func selectUploadSession() pg.SelectStatement {
+	return pg.SELECT(sessions.FileID, sessions.Mode, sessions.Bucket, sessions.ObjectKey, sessions.MultipartID,
+		sessions.ExpectedSize, sessions.ChecksumSha256, sessions.ContentType, sessions.ExpiresAt,
+		sessions.CompletedAt, sessions.PartSize)
+}
+
+func hasPublicVariant(blobID pg.StringExpression) pg.BoolExpression {
+	return pg.EXISTS(pg.SELECT(pg.Int32(1)).FROM(variants).
+		WHERE(pg.AND(variants.BlobID.EQ(blobID), variants.Format.EQ(webp),
+			variants.ObjectKey.LIKE(pg.Text(domain.PublicVariantPrefix+"%")))))
 }

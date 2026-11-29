@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 
+	pg "github.com/go-jet/jet/v2/postgres"
 	"github.com/jackc/pgx/v5"
 	"github.com/overmindv/media/internal/apperror"
 	"github.com/overmindv/media/internal/domain"
@@ -19,12 +20,12 @@ func (r *Postgres) CheckResourceBindingFiles(ctx context.Context, binding domain
 
 func (r *Postgres) CatalogLogoBinding(ctx context.Context, id string) (domain.CatalogLogoBinding, error) {
 	var state domain.CatalogLogoBinding
-	err := r.pool.QueryRow(ctx, `
-		SELECT COALESCE((SELECT version FROM resource_binding_versions
-		         WHERE scope = 'catalog_logo' AND entity_id = $1), 0),
-		       (SELECT file_id::text FROM file_bindings
-		         WHERE service_name = 'entities' AND entity_type = 'catalog_logo'
-		           AND entity_id = $1 AND deleted_at IS NULL)`, id).Scan(&state.Version, &state.FileID)
+	version := pg.SELECT(versions.Version).FROM(versions).
+		WHERE(versions.Scope.EQ(logoScope).AND(versions.EntityID.EQ(uuidParam(id))))
+	file := pg.SELECT(pg.CAST(bindings.FileID).AS_TEXT()).FROM(bindings).
+		WHERE(pg.AND(bindings.ServiceName.EQ(pg.Text("entities")), bindings.EntityType.EQ(logoScope),
+			bindings.EntityID.EQ(uuidParam(id)), bindings.DeletedAt.IS_NULL()))
+	err := queryRow(ctx, r.pool, pg.SELECT(pg.COALESCE(scalar(version), pg.Int64(0)), scalar(file))).Scan(&state.Version, &state.FileID)
 	if err != nil {
 		return domain.CatalogLogoBinding{}, fmt.Errorf("read catalog logo binding: %w", err)
 	}
@@ -40,19 +41,19 @@ func (r *Postgres) ReplaceResourceBinding(ctx context.Context, binding domain.Re
 	fingerprint := sha256.Sum256(body)
 
 	return pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
-		const ensure = `
-			INSERT INTO resource_binding_versions (scope, entity_id, resource_id, version)
-			VALUES ($1, $2, $3, 0) ON CONFLICT DO NOTHING`
-		if _, err := tx.Exec(ctx, ensure, binding.Scope, binding.EntityID, binding.ResourceID); err != nil {
+		scope, entityID := pg.Text(string(binding.Scope)), uuidParam(binding.EntityID)
+		ensure := versions.INSERT(versions.Scope, versions.EntityID, versions.ResourceID, versions.Version).
+			VALUES(scope, entityID, uuidParam(binding.ResourceID), 0).ON_CONFLICT().DO_NOTHING()
+		if _, err := exec(ctx, tx, ensure); err != nil {
 			return fmt.Errorf("ensure resource binding version: %w", err)
 		}
-		const lock = `
-			SELECT resource_id, version, request_hash FROM resource_binding_versions
-			WHERE scope = $1 AND entity_id = $2 FOR UPDATE`
+		versionKey := versions.Scope.EQ(scope).AND(versions.EntityID.EQ(entityID))
+		lock := pg.SELECT(versions.ResourceID, versions.Version, versions.RequestHash).FROM(versions).
+			WHERE(versionKey).FOR(pg.UPDATE())
 		var resourceID string
 		var version int64
 		var previous []byte
-		if err := tx.QueryRow(ctx, lock, binding.Scope, binding.EntityID).Scan(&resourceID, &version, &previous); err != nil {
+		if err := queryRow(ctx, tx, lock).Scan(&resourceID, &version, &previous); err != nil {
 			return fmt.Errorf("lock resource binding version: %w", err)
 		}
 		if resourceID != binding.ResourceID || (binding.Version == version && !bytes.Equal(previous, fingerprint[:])) {
@@ -65,27 +66,26 @@ func (r *Postgres) ReplaceResourceBinding(ctx context.Context, binding domain.Re
 			return err
 		}
 
-		const remove = `
-			UPDATE file_bindings SET deleted_at = statement_timestamp()
-			WHERE service_name = $1 AND entity_type = $2 AND entity_id = $3
-			  AND deleted_at IS NULL AND NOT (file_id = ANY($4::uuid[]))`
-		service := binding.Scope.ServiceName()
-		if _, err := tx.Exec(ctx, remove, service, binding.Scope, binding.EntityID, binding.FileIDs); err != nil {
+		service := pg.Text(binding.Scope.ServiceName())
+		fileIDs := uuidArray(binding.FileIDs)
+		remove := bindings.UPDATE(bindings.DeletedAt).SET(statementTime).
+			WHERE(pg.AND(bindings.ServiceName.EQ(service), bindings.EntityType.EQ(scope), bindings.EntityID.EQ(entityID),
+				bindings.DeletedAt.IS_NULL(), pg.NOT(bindings.FileID.EQ(pg.ANY(fileIDs)))))
+		if _, err := exec(ctx, tx, remove); err != nil {
 			return fmt.Errorf("remove resource bindings: %w", err)
 		}
-		const attach = `
-			INSERT INTO file_bindings (id, file_id, service_name, entity_type, entity_id, created_by)
-			SELECT gen_random_uuid(), f.id, $1, $2, $3, $4 FROM unnest($5::uuid[]) AS f(id)
-			ON CONFLICT (file_id, service_name, entity_type, entity_id) WHERE deleted_at IS NULL DO NOTHING`
 		if len(binding.FileIDs) > 0 {
-			if _, err := tx.Exec(ctx, attach, service, binding.Scope, binding.EntityID, binding.ActorUserID, binding.FileIDs); err != nil {
+			attach := bindings.INSERT(bindings.ID, bindings.FileID, bindings.ServiceName, bindings.EntityType, bindings.EntityID, bindings.CreatedBy).
+				QUERY(pg.SELECT(randomUUID, pg.Func("unnest", fileIDs), service, scope, entityID, uuidParam(binding.ActorUserID))).
+				ON_CONFLICT(bindings.FileID, bindings.ServiceName, bindings.EntityType, bindings.EntityID).
+				WHERE(bindings.DeletedAt.IS_NULL()).DO_NOTHING()
+			if _, err := exec(ctx, tx, attach); err != nil {
 				return fmt.Errorf("attach resource files: %w", err)
 			}
 		}
-		const advance = `
-			UPDATE resource_binding_versions SET version = $3, request_hash = $4
-			WHERE scope = $1 AND entity_id = $2`
-		if _, err := tx.Exec(ctx, advance, binding.Scope, binding.EntityID, binding.Version, fingerprint[:]); err != nil {
+		advance := versions.UPDATE(versions.Version, versions.RequestHash).
+			SET(pg.Int64(binding.Version), pg.Bytea(fingerprint[:])).WHERE(versionKey)
+		if _, err := exec(ctx, tx, advance); err != nil {
 			return fmt.Errorf("advance resource binding version: %w", err)
 		}
 
@@ -93,42 +93,35 @@ func (r *Postgres) ReplaceResourceBinding(ctx context.Context, binding domain.Re
 	})
 }
 
-func (r *Postgres) checkResourceBindingFiles(ctx context.Context, q interface {
-	QueryRow(context.Context, string, ...any) pgx.Row
-}, binding domain.ResourceBinding, lock bool) error {
+func (r *Postgres) checkResourceBindingFiles(ctx context.Context, q rowQuerier, binding domain.ResourceBinding, lock bool) error {
 	if len(binding.FileIDs) == 0 {
 		return nil
 	}
-	query := `
-		SELECT count(*) FROM (
-		    SELECT f.id FROM files AS f JOIN blobs AS b ON b.id = f.blob_id
-		    WHERE f.id = ANY($1::uuid[]) AND f.status = 'ready' AND f.deleted_at IS NULL
-		      AND b.scan_status = 'clean' AND b.deleted_at IS NULL AND (b.scan_verified OR $6)
-		      AND CASE $2::text
-		          WHEN 'user_avatar' THEN f.purpose = 'avatar' AND f.visibility = 'public'
-		              AND f.owner_user_id = $3 AND b.visibility = 'public' AND b.scan_verified
-		              AND EXISTS (SELECT 1 FROM blob_variants v WHERE v.blob_id = b.id
-		                          AND v.format = 'webp' AND v.object_key LIKE 'public/verified/variants/%')
-		          WHEN 'catalog_logo' THEN f.purpose = 'catalog_logo' AND f.visibility = 'public' AND f.owner_user_id = $3
-		          WHEN 'content_revision' THEN f.purpose IN ('content_image', 'attachment', 'archive') AND (
-		              f.owner_user_id = $3 OR EXISTS (
-		                  SELECT 1 FROM file_bindings AS source
-		                  JOIN resource_binding_versions AS v ON v.scope = 'content_revision' AND v.entity_id = source.entity_id
-		                  WHERE source.service_name = 'content' AND source.entity_type = 'content_revision'
-		                    AND source.entity_id = $5 AND source.file_id = f.id AND source.deleted_at IS NULL
-		                    AND v.resource_id = $4
-		              )
-		          )
-		          ELSE false
-		      END
-		    ORDER BY f.id`
+	source := bindings.AS("source")
+	sourceVersion := versions.AS("source_version")
+	inherited := pg.EXISTS(pg.SELECT(pg.Int32(1)).
+		FROM(source.INNER_JOIN(sourceVersion, pg.AND(sourceVersion.Scope.EQ(revisionScope),
+			sourceVersion.EntityID.EQ(source.EntityID)))).
+		WHERE(pg.AND(source.ServiceName.EQ(contentService), source.EntityType.EQ(revisionScope),
+			source.EntityID.EQ(uuidParam(optionalBindingID(binding.InheritFromRevisionID))), source.FileID.EQ(files.ID),
+			source.DeletedAt.IS_NULL(), sourceVersion.ResourceID.EQ(uuidParam(optionalBindingID(binding.ResourceID))))))
+	owned := files.OwnerUserID.EQ(uuidParam(binding.ActorUserID))
+	authorized := pg.CASE(pg.Text(string(binding.Scope))).
+		WHEN(avatarScope).THEN(pg.AND(files.Purpose.EQ(avatar), files.Visibility.EQ(public), owned,
+		blobs.Visibility.EQ(public), blobs.ScanVerified, hasPublicVariant(blobs.ID))).
+		WHEN(logoScope).THEN(pg.AND(files.Purpose.EQ(catalogLogo), files.Visibility.EQ(public), owned)).
+		WHEN(revisionScope).THEN(pg.AND(files.Purpose.IN(contentImage, attachment, archive), owned.OR(inherited))).
+		ELSE(pg.Bool(false))
+	eligible := pg.SELECT(files.ID).FROM(files.INNER_JOIN(blobs, blobs.ID.EQ(files.BlobID))).
+		WHERE(pg.AND(files.ID.EQ(pg.ANY(uuidArray(binding.FileIDs))), files.Status.EQ(fileReady),
+			files.DeletedAt.IS_NULL(), blobs.ScanStatus.EQ(cleanScan), blobs.DeletedAt.IS_NULL(),
+			blobs.ScanVerified.OR(pg.Bool(r.allowUnscannedLocal)), pg.BoolExp(authorized))).
+		ORDER_BY(files.ID.ASC())
 	if lock {
-		query += ` FOR UPDATE OF f`
+		eligible.FOR(pg.UPDATE().OF(files))
 	}
-	query += `) AS eligible`
 	var count int
-	err := q.QueryRow(ctx, query, binding.FileIDs, binding.Scope, binding.ActorUserID,
-		optionalBindingID(binding.ResourceID), optionalBindingID(binding.InheritFromRevisionID), r.allowUnscannedLocal).Scan(&count)
+	err := queryRow(ctx, q, pg.SELECT(pg.COUNT(pg.STAR)).FROM(eligible.AsTable("eligible"))).Scan(&count)
 	if err != nil {
 		return fmt.Errorf("check resource files: %w", err)
 	}
