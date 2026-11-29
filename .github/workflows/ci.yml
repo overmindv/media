@@ -86,6 +86,18 @@ jobs:
         env:
           MEDIA_TEST_CLAMAV_ADDR: 127.0.0.1:3310
 
+  jet:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: make jet-db
+      - run: make jet-check
+        env:
+          JET_DATABASE_DSN: postgres://media_jet_test@127.0.0.1:55444/media_jet_test?sslmode=disable
+
   # E2E-CI отключён# e2e:
   #   permissions:
   #     contents: read
