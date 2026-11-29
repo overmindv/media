@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	pg "github.com/go-jet/jet/v2/postgres"
 	"github.com/jackc/pgx/v5"
 	"github.com/overmindv/media/internal/domain"
 )
@@ -15,32 +16,44 @@ const JobLease = 2 * time.Minute
 var ErrLeaseLost = errors.New("media job lease lost")
 var ErrScanCancelled = errors.New("media file no longer needs processing")
 
-const claimJobSQL = `
-    WITH pending AS (
-        SELECT id, available_at AS due_at FROM media_jobs
-         WHERE status='pending' AND available_at <= statement_timestamp()
-           AND ($2 OR kind<>'cleanup_upload')
-         ORDER BY available_at,created_at LIMIT 1 FOR UPDATE SKIP LOCKED
-    ), expired AS (
-        SELECT id, lease_until AS due_at FROM media_jobs
-         WHERE status='running' AND lease_until <= statement_timestamp()
-           AND ($2 OR kind<>'cleanup_upload')
-         ORDER BY lease_until,id LIMIT 1 FOR UPDATE SKIP LOCKED
-    ), candidates AS (
-        SELECT id,due_at FROM pending UNION ALL SELECT id,due_at FROM expired
-    ), candidate AS (
-        SELECT id FROM candidates ORDER BY due_at,id LIMIT 1
-    )
-    UPDATE media_jobs j
-       SET status='running', locked_at=statement_timestamp(), updated_at=statement_timestamp(),
-           attempts=j.attempts+1, lease_token=gen_random_uuid(),
-           lease_until=statement_timestamp()+make_interval(secs => $1)
-      FROM candidate c WHERE j.id=c.id
-    RETURNING j.id,j.file_id,j.kind,j.attempts,j.lease_token`
+func claimJobStatement(allowCleanup bool) pg.Statement {
+	pendingID, pendingDue := pg.StringColumn("id"), pg.TimestampzColumn("due_at")
+	expiredID, expiredDue := pg.StringColumn("id"), pg.TimestampzColumn("due_at")
+	candidateID, candidateDue := pg.StringColumn("id"), pg.TimestampzColumn("due_at")
+	selectedID := pg.StringColumn("id")
+	allowed := pg.Bool(allowCleanup).OR(jobs.Kind.NOT_EQ(uploadCleanup))
+	pending := pg.CTE("pending", pendingID, pendingDue).AS(pg.SELECT(jobs.ID, jobs.AvailableAt).FROM(jobs).
+		WHERE(pg.AND(jobs.Status.EQ(jobPending), jobs.AvailableAt.LT_EQ(statementTime), allowed)).
+		ORDER_BY(jobs.AvailableAt.ASC(), jobs.CreatedAt.ASC()).LIMIT(1).FOR(pg.UPDATE().SKIP_LOCKED()))
+	expired := pg.CTE("expired", expiredID, expiredDue).AS(pg.SELECT(jobs.ID, jobs.LeaseUntil).FROM(jobs).
+		WHERE(pg.AND(jobs.Status.EQ(jobRunning), jobs.LeaseUntil.LT_EQ(statementTime), allowed)).
+		ORDER_BY(jobs.LeaseUntil.ASC(), jobs.ID.ASC()).LIMIT(1).FOR(pg.UPDATE().SKIP_LOCKED()))
+	candidates := pg.CTE("candidates", candidateID, candidateDue).AS(pg.SELECT(pendingID, pendingDue).FROM(pending).
+		UNION_ALL(pg.SELECT(expiredID, expiredDue).FROM(expired)))
+	selected := pg.CTE("candidate", selectedID).AS(pg.SELECT(candidateID).FROM(candidates).
+		ORDER_BY(candidateDue.ASC(), candidateID.ASC()).LIMIT(1))
+	claim := jobs.UPDATE(jobs.Status, jobs.LockedAt, jobs.UpdatedAt, jobs.Attempts, jobs.LeaseToken, jobs.LeaseUntil).
+		SET(jobRunning, statementTime, statementTime, jobs.Attempts.ADD(pg.Int32(1)), randomUUID, leaseDeadline()).
+		FROM(selected).WHERE(jobs.ID.EQ(selectedID)).
+		RETURNING(jobs.ID, jobs.FileID, jobs.Kind, jobs.Attempts, jobs.LeaseToken)
+
+	return pg.WITH(pending, expired, candidates, selected)(claim)
+}
+
+func leaseDeadline() pg.TimestampzExpression {
+	interval := pg.IntervalExp(pg.Raw("make_interval(secs => #seconds)", pg.RawArgs{"#seconds": JobLease.Seconds()}))
+
+	return statementTime.ADD(interval)
+}
+
+func runningLease(job domain.Job) pg.BoolExpression {
+	return pg.AND(jobs.ID.EQ(uuidParam(job.ID)), jobs.LeaseToken.EQ(uuidParam(job.LeaseToken)),
+		jobs.Status.EQ(jobRunning), jobs.LeaseUntil.GT(statementTime))
+}
 
 func (r *Postgres) ClaimJob(ctx context.Context, allowCleanup bool) (domain.Job, bool, error) {
 	var job domain.Job
-	err := r.pool.QueryRow(ctx, claimJobSQL, JobLease.Seconds(), allowCleanup).
+	err := queryRow(ctx, r.pool, claimJobStatement(allowCleanup)).
 		Scan(&job.ID, &job.FileID, &job.Kind, &job.Attempts, &job.LeaseToken)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.Job{}, false, nil
@@ -53,11 +66,8 @@ func (r *Postgres) ClaimJob(ctx context.Context, allowCleanup bool) (domain.Job,
 }
 
 func (r *Postgres) RenewJob(ctx context.Context, job domain.Job) error {
-	tag, err := r.pool.Exec(ctx, `
-        UPDATE media_jobs
-           SET lease_until=statement_timestamp()+make_interval(secs => $3)
-         WHERE id=$1 AND lease_token=$2 AND status='running' AND lease_until>statement_timestamp()`,
-		job.ID, job.LeaseToken, JobLease.Seconds())
+	stmt := jobs.UPDATE(jobs.LeaseUntil).SET(leaseDeadline()).WHERE(runningLease(job))
+	tag, err := exec(ctx, r.pool, stmt)
 	if err != nil {
 		return fmt.Errorf("renew media job: %w", err)
 	}
@@ -70,10 +80,10 @@ func (r *Postgres) RenewJob(ctx context.Context, job domain.Job) error {
 
 func lockJob(ctx context.Context, tx pgx.Tx, job domain.Job) error {
 	var locked int
-	err := tx.QueryRow(ctx, `
-        SELECT 1 FROM media_jobs WHERE id=$1 AND lease_token=$2 AND file_id=$3 AND kind=$4
-         AND status='running' AND lease_until>statement_timestamp() FOR UPDATE`,
-		job.ID, job.LeaseToken, job.FileID, job.Kind).Scan(&locked)
+	stmt := pg.SELECT(pg.Int32(1)).FROM(jobs).
+		WHERE(pg.AND(runningLease(job), jobs.FileID.EQ(uuidParam(job.FileID)), jobs.Kind.EQ(pg.Text(job.Kind)))).
+		FOR(pg.UPDATE())
+	err := queryRow(ctx, tx, stmt).Scan(&locked)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrLeaseLost
 	}
@@ -82,9 +92,9 @@ func lockJob(ctx context.Context, tx pgx.Tx, job domain.Job) error {
 }
 
 func finishJob(ctx context.Context, tx pgx.Tx, job domain.Job) error {
-	tag, err := tx.Exec(ctx, `UPDATE media_jobs SET status='completed',updated_at=statement_timestamp(),
-        locked_at=NULL,lease_token=NULL,lease_until=NULL
-        WHERE id=$1 AND status='running' AND lease_token=$2 AND lease_until>statement_timestamp()`, job.ID, job.LeaseToken)
+	stmt := jobs.UPDATE(jobs.Status, jobs.UpdatedAt, jobs.LockedAt, jobs.LeaseToken, jobs.LeaseUntil).
+		SET(pg.Text("completed"), statementTime, pg.NULL, pg.NULL, pg.NULL).WHERE(runningLease(job))
+	tag, err := exec(ctx, tx, stmt)
 	if err == nil && tag.RowsAffected() != 1 {
 		return ErrLeaseLost
 	}
@@ -107,23 +117,27 @@ func (r *Postgres) TrackObject(ctx context.Context, job domain.Job, key string) 
 		if err := lockJob(ctx, tx, job); err != nil {
 			return err
 		}
-		_, err := tx.Exec(ctx, `INSERT INTO media_job_objects(object_key,job_id,lease_token)
-            VALUES($1,$2,$3) ON CONFLICT DO NOTHING`, key, job.ID, job.LeaseToken)
+		stmt := jobObjects.INSERT(jobObjects.ObjectKey, jobObjects.JobID, jobObjects.LeaseToken).
+			VALUES(key, job.ID, job.LeaseToken).ON_CONFLICT().DO_NOTHING()
+		_, err := exec(ctx, tx, stmt)
 
 		return err
 	})
 }
 
 func untrackObject(ctx context.Context, tx pgx.Tx, job domain.Job, key string) error {
-	_, err := tx.Exec(ctx, `DELETE FROM media_job_objects WHERE object_key=$1 AND job_id=$2 AND lease_token=$3`,
-		key, job.ID, job.LeaseToken)
+	_, err := exec(ctx, tx, deleteTrackedObject(job, key))
 
 	return err
 }
 
 func (r *Postgres) ForgetStagedObject(ctx context.Context, job domain.Job, key string) error {
-	_, err := r.pool.Exec(ctx, `DELETE FROM media_job_objects WHERE object_key=$1 AND job_id=$2 AND lease_token=$3`,
-		key, job.ID, job.LeaseToken)
+	_, err := exec(ctx, r.pool, deleteTrackedObject(job, key))
 
 	return err
+}
+
+func deleteTrackedObject(job domain.Job, key string) pg.DeleteStatement {
+	return jobObjects.DELETE().WHERE(pg.AND(jobObjects.ObjectKey.EQ(pg.Text(key)),
+		jobObjects.JobID.EQ(uuidParam(job.ID)), jobObjects.LeaseToken.EQ(uuidParam(job.LeaseToken))))
 }

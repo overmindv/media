@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"time"
 
+	pg "github.com/go-jet/jet/v2/postgres"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/overmindv/media/internal/apperror"
@@ -20,13 +21,12 @@ func (r *Postgres) ScheduleOrphanAvatars(ctx context.Context, orphanAge, retenti
 		return fmt.Errorf("начать orphan cleanup transaction: %w", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	rows, err := tx.Query(ctx, `
-        SELECT f.id FROM files f
-        WHERE f.purpose='avatar' AND f.status='ready' AND f.deleted_at IS NULL
-          AND f.updated_at < NOW() - $1::interval
-          AND NOT EXISTS (SELECT 1 FROM file_bindings b WHERE b.file_id=f.id AND b.deleted_at IS NULL)
-        ORDER BY f.updated_at
-        FOR UPDATE SKIP LOCKED LIMIT 20`, orphanAge.String())
+	age := pg.CAST(pg.Text(orphanAge.String())).AS_INTERVAL()
+	eligible := pg.SELECT(files.ID).FROM(files).
+		WHERE(pg.AND(files.Purpose.EQ(avatar), files.Status.EQ(fileReady), files.DeletedAt.IS_NULL(),
+			files.UpdatedAt.LT(pg.NOW().SUB(age)), pg.NOT(activeBinding(files.ID)))).
+		ORDER_BY(files.UpdatedAt.ASC()).LIMIT(20).FOR(pg.UPDATE().SKIP_LOCKED())
+	rows, err := query(ctx, tx, eligible)
 	if err != nil {
 		return fmt.Errorf("выбрать orphan avatars: %w", err)
 	}
@@ -48,16 +48,16 @@ func (r *Postgres) ScheduleOrphanAvatars(ctx context.Context, orphanAge, retenti
 			return lockErr
 		}
 		// После блокировки файлов следующий запрос увидит недавно добавленные привязки.
-		_, err = tx.Exec(ctx, `
-            WITH removed AS (
-                UPDATE files f
-                SET status='deleted',deleted_at=NOW(),purge_after=NOW()+$2::interval,updated_at=NOW()
-                WHERE f.id=ANY($1::uuid[])
-                  AND NOT EXISTS (SELECT 1 FROM file_bindings b WHERE b.file_id=f.id AND b.deleted_at IS NULL)
-                RETURNING f.id, f.purge_after
-            )
-            INSERT INTO media_jobs (id,file_id,kind,available_at)
-            SELECT gen_random_uuid(), id, 'purge', purge_after FROM removed`, ids, retention.String())
+		removedID, purgeAfter := pg.StringColumn("id"), pg.TimestampzColumn("purge_after")
+		retain := pg.CAST(pg.Text(retention.String())).AS_INTERVAL()
+		removed := pg.CTE("removed", removedID, purgeAfter).AS(
+			files.UPDATE(files.Status, files.DeletedAt, files.PurgeAfter, files.UpdatedAt).
+				SET(fileDeleted, pg.NOW(), pg.NOW().ADD(retain), pg.NOW()).
+				WHERE(files.ID.EQ(pg.ANY(uuidArray(ids))).AND(pg.NOT(activeBinding(files.ID)))).
+				RETURNING(files.ID, files.PurgeAfter))
+		purge := jobs.INSERT(jobs.ID, jobs.FileID, jobs.Kind, jobs.AvailableAt).
+			QUERY(pg.SELECT(randomUUID, removedID, purgeJob, purgeAfter).FROM(removed))
+		_, err = exec(ctx, tx, pg.WITH(removed)(purge))
 		if err != nil {
 			return fmt.Errorf("создать orphan purge job: %w", err)
 		}
@@ -74,8 +74,10 @@ func (r *Postgres) MarkProcessing(ctx context.Context, job domain.Job) error {
 		if err := lockJob(ctx, tx, job); err != nil {
 			return err
 		}
-		tag, err := tx.Exec(ctx, `UPDATE files SET status='processing',updated_at=NOW()
-            WHERE id=$1 AND deleted_at IS NULL AND status IN ('quarantined','processing')`, job.FileID)
+		stmt := files.UPDATE(files.Status, files.UpdatedAt).SET(fileProcessing, pg.NOW()).
+			WHERE(pg.AND(files.ID.EQ(uuidParam(job.FileID)), files.DeletedAt.IS_NULL(),
+				files.Status.IN(fileQuarantined, fileProcessing)))
+		tag, err := exec(ctx, tx, stmt)
 		if err == nil && tag.RowsAffected() != 1 {
 			return ErrScanCancelled
 		}
@@ -98,8 +100,9 @@ func (r *Postgres) LinkCleanBlob(ctx context.Context, job domain.Job, file domai
 		return domain.Blob{}, false, lockErr
 	}
 	var locked int
-	err = tx.QueryRow(ctx, `SELECT 1 FROM files
-        WHERE id=$1 AND status='processing' AND deleted_at IS NULL FOR UPDATE`, job.FileID).Scan(&locked)
+	processing := pg.AND(files.ID.EQ(uuidParam(job.FileID)), files.Status.EQ(fileProcessing), files.DeletedAt.IS_NULL())
+	lock := pg.SELECT(pg.Int32(1)).FROM(files).WHERE(processing).FOR(pg.UPDATE())
+	err = queryRow(ctx, tx, lock).Scan(&locked)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.Blob{}, false, ErrScanCancelled
 	}
@@ -114,31 +117,31 @@ func (r *Postgres) LinkCleanBlob(ctx context.Context, job domain.Job, file domai
 		DetectedContentType: detectedType,
 		ObjectKey:           objectKey,
 	}
-	command, err := tx.Exec(ctx, `
-        INSERT INTO blobs (id,checksum_sha256,size_bytes,visibility,detected_content_type,object_key,scan_status,scan_verified)
-        VALUES ($1,$2,$3,$4,$5,$6,'clean',$7)
-        ON CONFLICT (checksum_sha256,size_bytes,visibility,scan_verified)
-        WHERE deleted_at IS NULL AND scan_status='clean' DO NOTHING`,
-		blob.ID, blob.ChecksumSHA256, blob.SizeBytes, blob.Visibility, blob.DetectedContentType, blob.ObjectKey, scanVerified,
-	)
+	activeClean := blobs.DeletedAt.IS_NULL().AND(blobs.ScanStatus.EQ(cleanScan))
+	insert := blobs.INSERT(blobs.ID, blobs.ChecksumSha256, blobs.SizeBytes, blobs.Visibility,
+		blobs.DetectedContentType, blobs.ObjectKey, blobs.ScanStatus, blobs.ScanVerified).
+		VALUES(blob.ID, blob.ChecksumSHA256, blob.SizeBytes, blob.Visibility, blob.DetectedContentType, blob.ObjectKey,
+			cleanScan, scanVerified).
+		ON_CONFLICT(blobs.ChecksumSha256, blobs.SizeBytes, blobs.Visibility, blobs.ScanVerified).
+		WHERE(activeClean).DO_NOTHING()
+	command, err := exec(ctx, tx, insert)
 	if err != nil {
 		return domain.Blob{}, false, fmt.Errorf("вставить clean blob: %w", err)
 	}
 	deduplicated := command.RowsAffected() == 0
 	if deduplicated {
-		err = tx.QueryRow(ctx, `
-            SELECT id,checksum_sha256,size_bytes,visibility,detected_content_type,object_key
-              FROM blobs
-             WHERE checksum_sha256=$1 AND size_bytes=$2 AND visibility=$3 AND scan_verified=$4
-               AND deleted_at IS NULL AND scan_status='clean' FOR UPDATE`,
-			file.ChecksumSHA256, file.SizeBytes, file.Visibility, scanVerified,
-		).Scan(&blob.ID, &blob.ChecksumSHA256, &blob.SizeBytes, &blob.Visibility, &blob.DetectedContentType, &blob.ObjectKey)
+		reused := pg.SELECT(blobs.ID, blobs.ChecksumSha256, blobs.SizeBytes, blobs.Visibility, blobs.DetectedContentType, blobs.ObjectKey).
+			FROM(blobs).WHERE(pg.AND(blobs.ChecksumSha256.EQ(pg.Text(file.ChecksumSHA256)), blobs.SizeBytes.EQ(pg.Int64(file.SizeBytes)),
+			blobs.Visibility.EQ(pg.Text(string(file.Visibility))), blobs.ScanVerified.EQ(pg.Bool(scanVerified)), activeClean)).
+			FOR(pg.UPDATE())
+		err = queryRow(ctx, tx, reused).Scan(&blob.ID, &blob.ChecksumSHA256, &blob.SizeBytes, &blob.Visibility, &blob.DetectedContentType, &blob.ObjectKey)
 		if err != nil {
 			return domain.Blob{}, false, fmt.Errorf("получить deduplicated blob: %w", err)
 		}
 	}
-	tag, err := tx.Exec(ctx, `UPDATE files SET blob_id=$2,detected_content_type=$3,updated_at=NOW()
-        WHERE id=$1 AND deleted_at IS NULL AND status='processing'`, job.FileID, blob.ID, detectedType)
+	link := files.UPDATE(files.BlobID, files.DetectedContentType, files.UpdatedAt).
+		SET(uuidParam(blob.ID), pg.Text(detectedType), pg.NOW()).WHERE(processing)
+	tag, err := exec(ctx, tx, link)
 	if err != nil {
 		return domain.Blob{}, false, fmt.Errorf("связать файл с blob: %w", err)
 	}
@@ -158,8 +161,9 @@ func (r *Postgres) LinkCleanBlob(ctx context.Context, job domain.Job, file domai
 }
 
 func (r *Postgres) VariantNames(ctx context.Context, blobID, prefix string) (map[string]bool, error) {
-	rows, err := r.pool.Query(ctx, `SELECT name FROM blob_variants
-        WHERE blob_id=$1 AND format='webp' AND starts_with(object_key,$2)`, blobID, prefix)
+	stmt := pg.SELECT(variants.Name).FROM(variants).
+		WHERE(pg.AND(variants.BlobID.EQ(uuidParam(blobID)), variants.Format.EQ(webp), startsWith(variants.ObjectKey, prefix)))
+	rows, err := query(ctx, r.pool, stmt)
 	if err != nil {
 		return nil, err
 	}
@@ -177,7 +181,7 @@ func (r *Postgres) VariantNames(ctx context.Context, blobID, prefix string) (map
 }
 
 // SaveVariants атомарно сохраняет варианты, готовит файл и завершает job.
-func (r *Postgres) SaveVariants(ctx context.Context, job domain.Job, variantPrefix string, variants []domain.Variant) error {
+func (r *Postgres) SaveVariants(ctx context.Context, job domain.Job, variantPrefix string, readyVariants []domain.Variant) error {
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("начать variants transaction: %w", err)
@@ -186,27 +190,27 @@ func (r *Postgres) SaveVariants(ctx context.Context, job domain.Job, variantPref
 	if lockErr := lockJob(ctx, tx, job); lockErr != nil {
 		return lockErr
 	}
-	tag, err := tx.Exec(ctx, `
-        UPDATE files SET status='ready',failure_code='',updated_at=NOW()
-         WHERE id=$1 AND status='processing' AND deleted_at IS NULL`, job.FileID)
+	ready := files.UPDATE(files.Status, files.FailureCode, files.UpdatedAt).SET(fileReady, pg.Text(""), pg.NOW()).
+		WHERE(pg.AND(files.ID.EQ(uuidParam(job.FileID)), files.Status.EQ(fileProcessing), files.DeletedAt.IS_NULL()))
+	tag, err := exec(ctx, tx, ready)
 	if err != nil {
 		return err
 	}
 	if tag.RowsAffected() != 1 {
 		return ErrScanCancelled
 	}
-	for _, variant := range variants {
-		saved, saveErr := tx.Exec(ctx, `
-            INSERT INTO blob_variants (id,blob_id,name,format,width,height,size_bytes,checksum_sha256,object_key,created_at)
-            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
-            ON CONFLICT (blob_id,name) DO UPDATE
-                SET width=EXCLUDED.width,height=EXCLUDED.height,format=EXCLUDED.format,
-                    size_bytes=EXCLUDED.size_bytes,checksum_sha256=EXCLUDED.checksum_sha256,
-                    object_key=EXCLUDED.object_key
-              WHERE NOT starts_with(blob_variants.object_key,$11)`,
-			variant.ID, variant.BlobID, variant.Name, variant.Format, variant.Width, variant.Height,
-			variant.SizeBytes, variant.ChecksumSHA256, variant.ObjectKey, variant.CreatedAt, variantPrefix,
-		)
+	for _, variant := range readyVariants {
+		excluded := variants.EXCLUDED
+		stmt := variants.INSERT(variants.ID, variants.BlobID, variants.Name, variants.Format, variants.Width, variants.Height,
+			variants.SizeBytes, variants.ChecksumSha256, variants.ObjectKey, variants.CreatedAt).
+			VALUES(variant.ID, variant.BlobID, variant.Name, variant.Format, variant.Width, variant.Height,
+				variant.SizeBytes, variant.ChecksumSHA256, variant.ObjectKey, variant.CreatedAt).
+			ON_CONFLICT(variants.BlobID, variants.Name).
+			DO_UPDATE(pg.SET(variants.Width.SET(excluded.Width), variants.Height.SET(excluded.Height),
+				variants.Format.SET(excluded.Format), variants.SizeBytes.SET(excluded.SizeBytes),
+				variants.ChecksumSha256.SET(excluded.ChecksumSha256), variants.ObjectKey.SET(excluded.ObjectKey)).
+				WHERE(pg.NOT(startsWith(variants.ObjectKey, variantPrefix))))
+		saved, saveErr := exec(ctx, tx, stmt)
 		if saveErr != nil {
 			return fmt.Errorf("сохранить variant %s: %w", variant.Name, saveErr)
 		}
@@ -223,9 +227,7 @@ func (r *Postgres) SaveVariants(ctx context.Context, job domain.Job, variantPref
 	if err != nil {
 		return fmt.Errorf("сериализовать ready event: %w", err)
 	}
-	_, err = tx.Exec(ctx, `
-        INSERT INTO outbox_events (id,aggregate_type,aggregate_id,event_type,payload)
-        VALUES ($1,'file',$2,'file.ready',$3)`, uuid.NewString(), job.FileID, payload)
+	_, err = exec(ctx, tx, fileEvent(job.FileID, "file.ready", pg.Json(payload)))
 	if err != nil {
 		return fmt.Errorf("создать ready event: %w", err)
 	}
@@ -246,8 +248,10 @@ func (r *Postgres) RejectFile(ctx context.Context, job domain.Job, failureCode s
 	if lockErr := lockJob(ctx, tx, job); lockErr != nil {
 		return lockErr
 	}
-	tag, err := tx.Exec(ctx, `UPDATE files SET status='rejected',failure_code=$2,updated_at=NOW()
-        WHERE id=$1 AND deleted_at IS NULL AND status IN ('quarantined','processing')`, job.FileID, failureCode)
+	reject := files.UPDATE(files.Status, files.FailureCode, files.UpdatedAt).SET(fileRejected, pg.Text(failureCode), pg.NOW()).
+		WHERE(pg.AND(files.ID.EQ(uuidParam(job.FileID)), files.DeletedAt.IS_NULL(),
+			files.Status.IN(fileQuarantined, fileProcessing)))
+	tag, err := exec(ctx, tx, reject)
 	if err != nil {
 		return fmt.Errorf("отклонить файл: %w", err)
 	}
@@ -261,9 +265,7 @@ func (r *Postgres) RejectFile(ctx context.Context, job domain.Job, failureCode s
 	if err != nil {
 		return fmt.Errorf("сериализовать rejected event: %w", err)
 	}
-	_, err = tx.Exec(ctx, `
-        INSERT INTO outbox_events (id,aggregate_type,aggregate_id,event_type,payload)
-        VALUES ($1,'file',$2,'file.rejected',$3)`, uuid.NewString(), job.FileID, payload)
+	_, err = exec(ctx, tx, fileEvent(job.FileID, "file.rejected", pg.Json(payload)))
 	if err != nil {
 		return fmt.Errorf("создать rejected event: %w", err)
 	}
@@ -279,25 +281,22 @@ func (r *Postgres) RetryJob(ctx context.Context, job domain.Job, processingErr e
 	}
 	delay := time.Duration(1<<min(job.Attempts, 8)) * time.Second
 	var retried bool
-	err := r.pool.QueryRow(ctx, `
-        WITH updated AS (
-          UPDATE media_jobs
-           SET status=CASE WHEN attempts >= 10 AND kind<>'cleanup_upload' THEN 'failed' ELSE 'pending' END,
-               available_at=$2,last_error=$3,locked_at=NULL,lease_token=NULL,lease_until=NULL,updated_at=NOW()
-         WHERE id=$1 AND lease_token=$4 AND status='running' AND lease_until>statement_timestamp()
-         RETURNING file_id,kind,status
-        ), rejected AS (
-          UPDATE files f SET status='rejected',failure_code=$5,updated_at=NOW()
-            FROM updated j WHERE f.id=j.file_id AND j.kind='scan_and_process' AND j.status='failed'
-              AND f.deleted_at IS NULL AND f.status IN ('quarantined','processing')
-          RETURNING f.id
-        ), events AS (
-          INSERT INTO outbox_events(id,aggregate_type,aggregate_id,event_type,payload)
-          SELECT gen_random_uuid(),'file',id,'file.rejected',jsonb_build_object('file_id',id::text,'code',$5::text)
-          FROM rejected
-        )
-        SELECT EXISTS(SELECT 1 FROM updated)`,
-		job.ID, time.Now().Add(delay), message, job.LeaseToken, apperror.ProcessingFailed).Scan(&retried)
+	fileID, kind, status := pg.StringColumn("file_id"), pg.StringColumn("kind"), pg.StringColumn("status")
+	rejectedID := pg.StringColumn("id")
+	nextStatus := pg.CASE().WHEN(jobs.Attempts.GT_EQ(pg.Int32(10)).AND(jobs.Kind.NOT_EQ(uploadCleanup))).
+		THEN(jobFailed).ELSE(jobPending)
+	updated := pg.CTE("updated", fileID, kind, status).AS(
+		jobs.UPDATE(jobs.Status, jobs.AvailableAt, jobs.LastError, jobs.LockedAt, jobs.LeaseToken, jobs.LeaseUntil, jobs.UpdatedAt).
+			SET(nextStatus, pg.TimestampzT(time.Now().Add(delay)), pg.Text(message), pg.NULL, pg.NULL, pg.NULL, pg.NOW()).
+			WHERE(runningLease(job)).RETURNING(jobs.FileID, jobs.Kind, jobs.Status))
+	code := pg.Text(apperror.ProcessingFailed)
+	rejected := pg.CTE("rejected", rejectedID).AS(files.UPDATE(files.Status, files.FailureCode, files.UpdatedAt).
+		SET(fileRejected, code, pg.NOW()).FROM(updated).
+		WHERE(pg.AND(files.ID.EQ(fileID), kind.EQ(scanJob), status.EQ(jobFailed), files.DeletedAt.IS_NULL(),
+			files.Status.IN(fileQuarantined, fileProcessing))).RETURNING(files.ID))
+	events := pg.CTE("events").AS(rejectedEvent(rejected, rejectedID, code))
+	stmt := pg.WITH(updated, rejected, events)(pg.SELECT(pg.EXISTS(pg.SELECT(pg.Int32(1)).FROM(updated))))
+	err := queryRow(ctx, r.pool, stmt).Scan(&retried)
 	if err != nil {
 		return fmt.Errorf("вернуть media job в очередь: %w", err)
 	}
@@ -311,19 +310,15 @@ func (r *Postgres) RetryJob(ctx context.Context, job domain.Job, processingErr e
 func (r *Postgres) RetryScanJob(ctx context.Context, job domain.Job) error {
 	delay := time.Duration(1<<min(job.Attempts, 8)) * time.Second
 	var retried bool
-	err := r.pool.QueryRow(ctx, `
-        WITH retried AS (
-            UPDATE media_jobs
-               SET status='pending',available_at=$2,last_error='scan_unavailable',locked_at=NULL,
-                   lease_token=NULL,lease_until=NULL,updated_at=NOW()
-             WHERE id=$1 AND kind='scan_and_process' AND status='running'
-               AND lease_token=$3 AND lease_until>statement_timestamp()
-            RETURNING file_id
-        ), reset AS (
-            UPDATE files SET status='quarantined',updated_at=NOW()
-             WHERE id IN (SELECT file_id FROM retried) AND status='processing'
-        )
-        SELECT EXISTS(SELECT 1 FROM retried)`, job.ID, time.Now().Add(delay), job.LeaseToken).Scan(&retried)
+	fileID := pg.StringColumn("file_id")
+	retry := pg.CTE("retried", fileID).AS(
+		jobs.UPDATE(jobs.Status, jobs.AvailableAt, jobs.LastError, jobs.LockedAt, jobs.LeaseToken, jobs.LeaseUntil, jobs.UpdatedAt).
+			SET(jobPending, pg.TimestampzT(time.Now().Add(delay)), pg.Text("scan_unavailable"), pg.NULL, pg.NULL, pg.NULL, pg.NOW()).
+			WHERE(runningLease(job).AND(jobs.Kind.EQ(scanJob))).RETURNING(jobs.FileID))
+	reset := pg.CTE("reset").AS(files.UPDATE(files.Status, files.UpdatedAt).SET(fileQuarantined, pg.NOW()).
+		WHERE(files.ID.IN(pg.SELECT(fileID).FROM(retry)).AND(files.Status.EQ(fileProcessing))))
+	stmt := pg.WITH(retry, reset)(pg.SELECT(pg.EXISTS(pg.SELECT(pg.Int32(1)).FROM(retry))))
+	err := queryRow(ctx, r.pool, stmt).Scan(&retried)
 	if err != nil {
 		return fmt.Errorf("reschedule scan job: %w", err)
 	}
@@ -336,8 +331,9 @@ func (r *Postgres) RetryScanJob(ctx context.Context, job domain.Job) error {
 
 func (r *Postgres) ScanBacklog(ctx context.Context) (int64, error) {
 	var count int64
-	err := r.pool.QueryRow(ctx, `SELECT COUNT(*) FROM media_jobs
-        WHERE kind='scan_and_process' AND status IN ('pending','running')`).Scan(&count)
+	stmt := pg.SELECT(pg.COUNT(pg.STAR)).FROM(jobs).
+		WHERE(jobs.Kind.EQ(scanJob).AND(jobs.Status.IN(jobPending, jobRunning)))
+	err := queryRow(ctx, r.pool, stmt).Scan(&count)
 
 	return count, err
 }
@@ -350,35 +346,36 @@ func (r *Postgres) PreparePurge(ctx context.Context, job domain.Job) ([]string, 
 			return err
 		}
 		var blobID *string
-		err := tx.QueryRow(ctx, `SELECT blob_id FROM files WHERE id=$1
-            AND deleted_at IS NOT NULL AND purge_after<=statement_timestamp() FOR UPDATE`, job.FileID).Scan(&blobID)
+		due := pg.SELECT(files.BlobID).FROM(files).
+			WHERE(pg.AND(files.ID.EQ(uuidParam(job.FileID)), files.DeletedAt.IS_NOT_NULL(), files.PurgeAfter.LT_EQ(statementTime))).
+			FOR(pg.UPDATE())
+		err := queryRow(ctx, tx, due).Scan(&blobID)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
 		if err != nil || blobID == nil {
 			return err
 		}
+		id := uuidParam(*blobID)
 		var locked int
-		if lockErr := tx.QueryRow(ctx, `SELECT 1 FROM blobs WHERE id=$1 FOR UPDATE`, *blobID).Scan(&locked); lockErr != nil {
+		lockBlob := pg.SELECT(pg.Int32(1)).FROM(blobs).WHERE(blobs.ID.EQ(id)).FOR(pg.UPDATE())
+		if lockErr := queryRow(ctx, tx, lockBlob).Scan(&locked); lockErr != nil {
 			return lockErr
 		}
-		tag, err := tx.Exec(ctx, `
-            UPDATE blobs SET deleted_at=COALESCE(deleted_at,statement_timestamp()),updated_at=NOW()
-             WHERE id=$1 AND NOT EXISTS (
-               SELECT 1 FROM files f WHERE f.blob_id=$1 AND (
-                 f.deleted_at IS NULL OR f.purge_after>statement_timestamp() OR EXISTS (
-                   SELECT 1 FROM file_bindings b WHERE b.file_id=f.id AND b.deleted_at IS NULL
-                 ) OR EXISTS (
-                   SELECT 1 FROM upload_sessions s WHERE s.file_id=f.id AND s.completed_at IS NULL
-                     AND s.expires_at>statement_timestamp()
-                 )
-               )
-             )`, *blobID)
+		activeUpload := pg.EXISTS(pg.SELECT(pg.Int32(1)).FROM(sessions).
+			WHERE(pg.AND(sessions.FileID.EQ(files.ID), sessions.CompletedAt.IS_NULL(), sessions.ExpiresAt.GT(statementTime))))
+		held := pg.EXISTS(pg.SELECT(pg.Int32(1)).FROM(files).
+			WHERE(files.BlobID.EQ(id).AND(pg.OR(files.DeletedAt.IS_NULL(), files.PurgeAfter.GT(statementTime),
+				activeBinding(files.ID), activeUpload))))
+		retire := blobs.UPDATE(blobs.DeletedAt, blobs.UpdatedAt).
+			SET(pg.COALESCE(blobs.DeletedAt, statementTime), pg.NOW()).WHERE(blobs.ID.EQ(id).AND(pg.NOT(held)))
+		tag, err := exec(ctx, tx, retire)
 		if err != nil || tag.RowsAffected() == 0 {
 			return err
 		}
-		rows, err := tx.Query(ctx, `SELECT object_key FROM blobs WHERE id=$1
-            UNION ALL SELECT object_key FROM blob_variants WHERE blob_id=$1`, *blobID)
+		objects := pg.SELECT(blobs.ObjectKey).FROM(blobs).WHERE(blobs.ID.EQ(id)).
+			UNION_ALL(pg.SELECT(variants.ObjectKey).FROM(variants).WHERE(variants.BlobID.EQ(id)))
+		rows, err := query(ctx, tx, objects)
 		if err != nil {
 			return err
 		}
