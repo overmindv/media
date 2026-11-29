@@ -41,8 +41,7 @@ check_generated_tree() {
 }
 
 case "$1" in
-    check) check_target_path ;;
-    generate) check_generated_tree ;;
+    check|generate) check_generated_tree ;;
     *) exit 2 ;;
 esac
 parent=$(dirname "$target")

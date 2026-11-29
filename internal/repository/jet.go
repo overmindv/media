@@ -47,11 +47,12 @@ var (
 	cleanScan     = pg.NewEnumValue("clean")
 	webp          = pg.NewEnumValue("webp")
 
-	avatarScope    = pg.NewEnumValue(string(domain.BindingUserAvatar))
-	logoScope      = pg.NewEnumValue(string(domain.BindingCatalogLogo))
-	revisionScope  = pg.NewEnumValue(string(domain.BindingContentRevision))
-	usersService   = pg.NewEnumValue("users")
-	contentService = pg.NewEnumValue("content")
+	avatarScope     = pg.NewEnumValue(string(domain.BindingUserAvatar))
+	logoScope       = pg.NewEnumValue(string(domain.BindingCatalogLogo))
+	revisionScope   = pg.NewEnumValue(string(domain.BindingContentRevision))
+	usersService    = pg.NewEnumValue("users")
+	entitiesService = pg.NewEnumValue("entities")
+	contentService  = pg.NewEnumValue("content")
 
 	statementTime = pg.TimestampzExp(pg.Func("statement_timestamp"))
 	randomUUID    = pg.StringExp(pg.Func("gen_random_uuid"))

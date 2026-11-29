@@ -23,7 +23,7 @@ func (r *Postgres) CatalogLogoBinding(ctx context.Context, id string) (domain.Ca
 	version := pg.SELECT(versions.Version).FROM(versions).
 		WHERE(versions.Scope.EQ(logoScope).AND(versions.EntityID.EQ(uuidParam(id))))
 	file := pg.SELECT(pg.CAST(bindings.FileID).AS_TEXT()).FROM(bindings).
-		WHERE(pg.AND(bindings.ServiceName.EQ(pg.Text("entities")), bindings.EntityType.EQ(logoScope),
+		WHERE(pg.AND(bindings.ServiceName.EQ(entitiesService), bindings.EntityType.EQ(logoScope),
 			bindings.EntityID.EQ(uuidParam(id)), bindings.DeletedAt.IS_NULL()))
 	err := queryRow(ctx, r.pool, pg.SELECT(pg.COALESCE(scalar(version), pg.Int64(0)), scalar(file))).Scan(&state.Version, &state.FileID)
 	if err != nil {
