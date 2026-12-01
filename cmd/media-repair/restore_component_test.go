@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"strings"
 	"testing"
@@ -49,6 +50,13 @@ func TestRepairCommandOnIsolatedCopy(t *testing.T) {
 		t.Fatal(err)
 	}
 	pool := testutil.Postgres(t)
+	database, err := url.Parse(os.Getenv("COMPONENT_TEST_DSN"))
+	if err != nil || (database.Scheme != "postgres" && database.Scheme != "postgresql") {
+		t.Fatal("component fixture requires a PostgreSQL URL")
+	}
+	query := database.Query()
+	query.Set("search_path", pool.Config().ConnConfig.RuntimeParams["search_path"])
+	database.RawQuery = query.Encode()
 	ledger := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		if err := json.NewEncoder(w).Encode(privacy.Page{}); err != nil {
 			t.Error(err)
@@ -56,7 +64,7 @@ func TestRepairCommandOnIsolatedCopy(t *testing.T) {
 	}))
 	defer ledger.Close()
 	settings := map[string]string{
-		"ENV": "test", "MEDIA_REPAIR_ENABLED": "true", "MEDIA_REPAIR_DATABASE_URL": pool.Config().ConnString(),
+		"ENV": "test", "MEDIA_REPAIR_ENABLED": "true", "MEDIA_REPAIR_DATABASE_URL": database.String(),
 		"MEDIA_REPAIR_BUCKET": bucket, "MEDIA_REPAIR_S3_ENDPOINT": endpoint, "MEDIA_REPAIR_S3_ACCESS_KEY": access,
 		"MEDIA_REPAIR_S3_SECRET_KEY": secret, "MEDIA_REPAIR_USERS_URL": ledger.URL, "MEDIA_REPAIR_USERS_TOKEN": strings.Repeat("fixture-", 4),
 	}
@@ -77,6 +85,10 @@ func TestRepairCommandOnIsolatedCopy(t *testing.T) {
 	}
 	if result := invoke("--observe"); result.Observed != 1 {
 		t.Fatal("command did not persist the observation", result)
+	}
+	var findings int
+	if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM media_repair_findings WHERE bucket=$1`, bucket).Scan(&findings); err != nil || findings != 1 {
+		t.Fatal("command wrote outside its restored schema", err)
 	}
 	time.Sleep(1100 * time.Millisecond)
 	if result := invoke("--apply"); result.Erased != 1 {
