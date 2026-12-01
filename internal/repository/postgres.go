@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"sync/atomic"
 	"time"
 
 	pg "github.com/go-jet/jet/v2/postgres"
@@ -13,16 +14,47 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/overmindv/media/internal/apperror"
 	"github.com/overmindv/media/internal/domain"
+	"github.com/overmindv/media/internal/repair"
 )
 
 type Postgres struct {
 	pool                *pgxpool.Pool
 	allowUnscannedLocal bool
+	requireDeletionSync bool
+	deletionSynced      atomic.Int64
 }
 
 // New создаёт PostgreSQL repository Media.
 func New(pool *pgxpool.Pool, allowUnscannedLocal bool) *Postgres {
 	return &Postgres{pool: pool, allowUnscannedLocal: allowUnscannedLocal}
+}
+
+func NewWithDeletionSync(pool *pgxpool.Pool, allowUnscannedLocal bool) *Postgres {
+	r := New(pool, allowUnscannedLocal)
+	r.requireDeletionSync = true
+
+	return r
+}
+
+func (r *Postgres) DeletionReady(ctx context.Context) error {
+	if err := r.deletionBarrier(); err != nil {
+		return err
+	}
+
+	return freshDeletionLedger(ctx, r.pool, time.Now().UTC())
+}
+
+func (r *Postgres) InvalidateDeletionSync() { r.deletionSynced.Store(0) }
+
+func (r *Postgres) deletionBarrier() error {
+	stamp := r.deletionSynced.Load()
+	when := time.Unix(0, stamp)
+	now := time.Now()
+	if stamp == 0 || when.Before(now.Add(-time.Minute)) || when.After(now.Add(time.Minute)) {
+		return repair.ErrUnsafe
+	}
+
+	return nil
 }
 
 // Ping проверяет соединение с PostgreSQL.
@@ -52,6 +84,18 @@ func (r *Postgres) CreateUpload(ctx context.Context, file domain.File, session d
 		return fmt.Errorf("начать транзакцию upload: %w", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	if r.requireDeletionSync {
+		if syncErr := r.deletionBarrier(); syncErr != nil {
+			return apperror.New(apperror.InternalError, "privacy state unavailable", http.StatusServiceUnavailable)
+		}
+	}
+	if guardErr := guardLiveOwner(ctx, tx, file.OwnerUserID); guardErr != nil {
+		if errors.Is(guardErr, ErrScanCancelled) {
+			return apperror.New(apperror.PermissionDenied, "owner unavailable", http.StatusForbidden)
+		}
+
+		return guardErr
+	}
 	if expireErr := expireUploadIntents(ctx, tx, file.OwnerUserID); expireErr != nil {
 		return expireErr
 	}
@@ -165,7 +209,12 @@ func (r *Postgres) FailUploadIntent(ctx context.Context, fileID string) error {
 
 // GetFile возвращает активный или soft-deleted файл по UUID.
 func (r *Postgres) GetFile(ctx context.Context, id string) (domain.File, error) {
-	stmt := selectFile().WHERE(files.ID.EQ(uuidParam(id)))
+	if r.requireDeletionSync {
+		if err := r.deletionBarrier(); err != nil {
+			return domain.File{}, apperror.New(apperror.InternalError, "privacy state unavailable", http.StatusServiceUnavailable)
+		}
+	}
+	stmt := selectFile().WHERE(files.ID.EQ(uuidParam(id)).AND(pg.NOT(erasedOwner(files.OwnerUserID))))
 	file, err := scanFile(queryRow(ctx, r.pool, stmt))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.File{}, apperror.New(apperror.FileNotFound, "файл не найден", http.StatusNotFound)
@@ -206,7 +255,7 @@ func scanUploadSession(row scanner) (domain.UploadSession, error) {
 func (r *Postgres) GetObjectKey(ctx context.Context, fileID, variant string) (string, error) {
 	var key string
 	source := files.INNER_JOIN(blobs, blobs.ID.EQ(files.BlobID))
-	eligible := pg.AND(files.ID.EQ(uuidParam(fileID)), files.Status.EQ(fileReady),
+	eligible := pg.AND(files.ID.EQ(uuidParam(fileID)), files.Status.EQ(fileReady), pg.NOT(erasedOwner(files.OwnerUserID)),
 		blobs.DeletedAt.IS_NULL(), blobs.ScanStatus.EQ(cleanScan), blobs.ScanVerified.OR(pg.Bool(r.allowUnscannedLocal)))
 	stmt := pg.SELECT(blobs.ObjectKey).FROM(source).WHERE(eligible)
 	if variant != "" && variant != "original" {
@@ -231,6 +280,13 @@ func (r *Postgres) CompleteUpload(ctx context.Context, fileID string, verify fun
 		return domain.File{}, fmt.Errorf("начать complete upload: %w", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	var owner string
+	if readErr := queryRow(ctx, tx, pg.SELECT(files.OwnerUserID).FROM(files).WHERE(files.ID.EQ(uuidParam(fileID)))).Scan(&owner); readErr != nil {
+		return domain.File{}, readErr
+	}
+	if guardErr := guardLiveOwner(ctx, tx, owner); guardErr != nil {
+		return domain.File{}, guardErr
+	}
 	lock := selectFile().WHERE(files.ID.EQ(uuidParam(fileID))).FOR(pg.UPDATE())
 	file, err := scanFile(queryRow(ctx, tx, lock))
 	if err != nil {
@@ -283,7 +339,13 @@ func (r *Postgres) CompleteUpload(ctx context.Context, fileID string, verify fun
 
 // ListFiles возвращает страницу файлов владельца.
 func (r *Postgres) ListFiles(ctx context.Context, ownerID, status string, limit, offset int) (domain.FileList, error) {
+	if r.requireDeletionSync {
+		if err := r.deletionBarrier(); err != nil {
+			return domain.FileList{}, apperror.New(apperror.InternalError, "privacy state unavailable", http.StatusServiceUnavailable)
+		}
+	}
 	stmt := selectFile().WHERE(pg.AND(files.OwnerUserID.EQ(uuidParam(ownerID)), files.DeletedAt.IS_NULL(),
+		pg.NOT(erasedOwner(files.OwnerUserID)),
 		pg.OR(pg.Text(status).EQ(pg.Text("")), files.Status.EQ(pg.Text(status))))).
 		ORDER_BY(files.CreatedAt.DESC()).OFFSET(int64(offset)).FETCH_FIRST(pg.Int(int64(limit))).ROWS_ONLY()
 	rows, err := query(ctx, r.pool, stmt)
@@ -406,6 +468,11 @@ func (r *Postgres) ReplaceAvatarBinding(ctx context.Context, userID string, file
 		return fmt.Errorf("начать avatar binding transaction: %w", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	if fileID != nil {
+		if guardErr := guardLiveOwner(ctx, tx, userID); guardErr != nil {
+			return guardErr
+		}
+	}
 	// Общая блокировка с versioned endpoint закрывает гонку при переходе.
 	versionKey := versions.Scope.EQ(avatarScope).AND(versions.EntityID.EQ(uuidParam(userID)))
 	ensure := versions.INSERT(versions.Scope, versions.EntityID, versions.ResourceID, versions.Version).
@@ -427,7 +494,7 @@ func (r *Postgres) ReplaceAvatarBinding(ctx context.Context, userID string, file
 			WHERE(pg.AND(files.ID.EQ(uuidParam(*fileID)), files.OwnerUserID.EQ(uuidParam(userID)),
 				files.Purpose.EQ(avatar), files.Visibility.EQ(public), files.Status.EQ(fileReady),
 				files.DeletedAt.IS_NULL(), blobs.DeletedAt.IS_NULL(), blobs.ScanStatus.EQ(cleanScan), blobs.ScanVerified,
-				blobs.Visibility.EQ(public), hasPublicVariant(blobs.ID))).FOR(pg.UPDATE().OF(files))
+				blobs.Visibility.EQ(public), hasPublicVariant(blobs.ID))).FOR(pg.UPDATE().OF(files, blobs))
 		err = queryRow(ctx, tx, stmt).Scan(&exists)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return apperror.New(apperror.FileNotReady, "аватар не готов или не принадлежит пользователю", http.StatusConflict)
