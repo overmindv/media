@@ -99,6 +99,9 @@ func (r *Postgres) LinkCleanBlob(ctx context.Context, job domain.Job, file domai
 	if lockErr := lockJob(ctx, tx, job); lockErr != nil {
 		return domain.Blob{}, false, lockErr
 	}
+	if guardErr := guardObjectKey(ctx, tx, objectKey); guardErr != nil {
+		return domain.Blob{}, false, guardErr
+	}
 	var locked int
 	processing := pg.AND(files.ID.EQ(uuidParam(job.FileID)), files.Status.EQ(fileProcessing), files.DeletedAt.IS_NULL())
 	lock := pg.SELECT(pg.Int32(1)).FROM(files).WHERE(processing).FOR(pg.UPDATE())

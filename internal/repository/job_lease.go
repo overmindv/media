@@ -79,6 +79,15 @@ func (r *Postgres) RenewJob(ctx context.Context, job domain.Job) error {
 }
 
 func lockJob(ctx context.Context, tx pgx.Tx, job domain.Job) error {
+	if job.Kind == "scan_and_process" {
+		var owner string
+		if err := queryRow(ctx, tx, pg.SELECT(files.OwnerUserID).FROM(files).WHERE(files.ID.EQ(uuidParam(job.FileID)))).Scan(&owner); err != nil {
+			return err
+		}
+		if err := guardLiveOwner(ctx, tx, owner); err != nil {
+			return err
+		}
+	}
 	var locked int
 	stmt := pg.SELECT(pg.Int32(1)).FROM(jobs).
 		WHERE(pg.AND(runningLease(job), jobs.FileID.EQ(uuidParam(job.FileID)), jobs.Kind.EQ(pg.Text(job.Kind)))).
@@ -115,6 +124,9 @@ func (r *Postgres) CompleteJob(ctx context.Context, job domain.Job) error {
 func (r *Postgres) TrackObject(ctx context.Context, job domain.Job, key string) error {
 	return pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
 		if err := lockJob(ctx, tx, job); err != nil {
+			return err
+		}
+		if err := guardObjectKey(ctx, tx, key); err != nil {
 			return err
 		}
 		stmt := jobObjects.INSERT(jobObjects.ObjectKey, jobObjects.JobID, jobObjects.LeaseToken).
