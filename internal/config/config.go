@@ -7,8 +7,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/overmindv/media/internal/privacy"
 	"github.com/overmindv/media/internal/render"
 )
+
+const localEnv = "local"
 
 type Config struct {
 	InternalToken        string
@@ -29,6 +32,9 @@ type Config struct {
 	RenderSocket         string
 	AllowUnscannedLocal  bool
 	EnableUploadCleanup  bool
+	EnableDeletionSync   bool
+	UsersPrivacyURL      string
+	UsersPrivacyToken    string
 	PublicBaseURL        string
 	RequestLogPath       string
 }
@@ -75,6 +81,8 @@ func Load() (Config, error) {
 		RenderSocket:         env("MEDIA_RENDER_SOCKET", render.SocketPath),
 		PublicBaseURL:        strings.TrimRight(env("MEDIA_PUBLIC_BASE_URL", "http://localhost:9000/media"), "/"),
 		RequestLogPath:       strings.TrimSpace(os.Getenv("MEDIA_REQUEST_LOG_PATH")),
+		UsersPrivacyURL:      os.Getenv("MEDIA_USERS_PRIVACY_URL"),
+		UsersPrivacyToken:    os.Getenv("MEDIA_USERS_PRIVACY_TOKEN"),
 		S3: S3{
 			Region:           env("MEDIA_S3_REGION", "us-east-1"),
 			Endpoint:         env("MEDIA_S3_ENDPOINT", "http://localhost:9000"),
@@ -99,12 +107,33 @@ func Load() (Config, error) {
 	if cfg.GatewayToken == "" {
 		cfg.GatewayToken = cfg.InternalToken
 	}
+	if value, exists := os.LookupEnv("MEDIA_ENABLE_DELETION_SYNC"); exists {
+		on, err := strconv.ParseBool(value)
+		if err != nil {
+			return Config{}, fmt.Errorf("invalid MEDIA_ENABLE_DELETION_SYNC")
+		}
+		cfg.EnableDeletionSync = on
+	}
+	if cfg.EnableDeletionSync {
+		local := os.Getenv("ENV") == localEnv || os.Getenv("ENV") == "test"
+		if !local && cfg.DeleteRetention < 7*24*time.Hour {
+			return Config{}, fmt.Errorf("deletion sync requires at least seven days of retention")
+		}
+		if _, err := privacy.NewClient(cfg.UsersPrivacyURL, cfg.UsersPrivacyToken, local); err != nil {
+			return Config{}, err
+		}
+		for _, token := range []string{cfg.InternalToken, cfg.GatewayToken, cfg.UsersToken, cfg.ContentToken, cfg.EntitiesToken} {
+			if cfg.UsersPrivacyToken == token {
+				return Config{}, fmt.Errorf("separate Users privacy credentials are required")
+			}
+		}
+	}
 	if value, exists := os.LookupEnv("MEDIA_ALLOW_UNSCANNED_LOCAL"); exists {
 		allow, err := strconv.ParseBool(value)
 		if err != nil {
 			return Config{}, fmt.Errorf("invalid MEDIA_ALLOW_UNSCANNED_LOCAL")
 		}
-		if allow && os.Getenv("ENV") != "local" {
+		if allow && os.Getenv("ENV") != localEnv {
 			return Config{}, fmt.Errorf("MEDIA_ALLOW_UNSCANNED_LOCAL requires ENV=local")
 		}
 		cfg.AllowUnscannedLocal = allow
