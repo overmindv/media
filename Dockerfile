@@ -10,7 +10,7 @@ RUN --mount=type=cache,id=overmindv-gomod,target=/go/pkg/mod go mod download
 COPY . .
 RUN --mount=type=cache,id=overmindv-gomod,target=/go/pkg/mod \
     --mount=type=cache,id=overmindv-gobuild,target=/root/.cache/go-build \
-    CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/ ./cmd/media ./cmd/media-renderer ./cmd/media-reconcile
+    CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/ ./cmd/media ./cmd/media-renderer ./cmd/media-reconcile ./cmd/media-repair
 
 FROM alpine:3.22 AS runtime
 RUN apk upgrade --no-cache \
@@ -33,6 +33,7 @@ RUN apk add --no-cache ca-certificates wget \
 WORKDIR /app
 COPY --from=build /out/media /usr/local/bin/media
 COPY --from=build /out/media-reconcile /usr/local/bin/media-reconcile
+COPY --from=build /out/media-repair /usr/local/bin/media-repair
 COPY migrations /app/migrations
 USER 10001:10003
 EXPOSE 8080
