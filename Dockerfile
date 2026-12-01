@@ -14,10 +14,11 @@ RUN --mount=type=cache,id=overmindv-gomod,target=/go/pkg/mod \
 
 FROM alpine:3.22 AS runtime
 RUN apk upgrade --no-cache \
+    && apk add --no-cache 'libcrypto3>=3.5.9-r2' 'libssl3>=3.5.9-r2' \
     && addgroup -S -g 10003 media-io
 
 FROM runtime AS renderer
-RUN apk add --no-cache vips-tools \
+RUN apk add --no-cache vips-tools 'libxml2>=2.13.9-r2' \
     && adduser -S -D -H -u 10002 -G media-io media-renderer \
     && mkdir -p /run/media-renderer \
     && chown 10002:10003 /run/media-renderer \
