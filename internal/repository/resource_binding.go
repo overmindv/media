@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 
@@ -41,6 +42,15 @@ func (r *Postgres) ReplaceResourceBinding(ctx context.Context, binding domain.Re
 	fingerprint := sha256.Sum256(body)
 
 	return pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
+		if len(binding.FileIDs) > 0 {
+			if err := guardLiveOwner(ctx, tx, binding.ActorUserID); err != nil {
+				if errors.Is(err, ErrScanCancelled) {
+					return apperror.New(apperror.PermissionDenied, "owner unavailable", http.StatusForbidden)
+				}
+
+				return err
+			}
+		}
 		scope, entityID := pg.Text(string(binding.Scope)), uuidParam(binding.EntityID)
 		ensure := versions.INSERT(versions.Scope, versions.EntityID, versions.ResourceID, versions.Version).
 			VALUES(scope, entityID, uuidParam(binding.ResourceID), 0).ON_CONFLICT().DO_NOTHING()
@@ -114,11 +124,11 @@ func (r *Postgres) checkResourceBindingFiles(ctx context.Context, q rowQuerier, 
 		ELSE(pg.Bool(false))
 	eligible := pg.SELECT(files.ID).FROM(files.INNER_JOIN(blobs, blobs.ID.EQ(files.BlobID))).
 		WHERE(pg.AND(files.ID.EQ(pg.ANY(uuidArray(binding.FileIDs))), files.Status.EQ(fileReady),
-			files.DeletedAt.IS_NULL(), blobs.ScanStatus.EQ(cleanScan), blobs.DeletedAt.IS_NULL(),
+			files.DeletedAt.IS_NULL(), pg.NOT(erasedOwner(files.OwnerUserID)), blobs.ScanStatus.EQ(cleanScan), blobs.DeletedAt.IS_NULL(),
 			blobs.ScanVerified.OR(pg.Bool(r.allowUnscannedLocal)), pg.BoolExp(authorized))).
 		ORDER_BY(files.ID.ASC())
 	if lock {
-		eligible.FOR(pg.UPDATE().OF(files))
+		eligible.FOR(pg.UPDATE().OF(files, blobs))
 	}
 	var count int
 	err := queryRow(ctx, q, pg.SELECT(pg.COUNT(pg.STAR)).FROM(eligible.AsTable("eligible"))).Scan(&count)

@@ -5,12 +5,14 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"os"
 	"time"
 
 	"github.com/overmindv/parker"
 
 	"github.com/overmindv/media/internal/config"
 	"github.com/overmindv/media/internal/httpapi"
+	"github.com/overmindv/media/internal/privacy"
 	"github.com/overmindv/media/internal/repository"
 	"github.com/overmindv/media/internal/service"
 	"github.com/overmindv/media/internal/storage"
@@ -38,6 +40,21 @@ func Build(app *parker.App) error {
 	app.AddHealthCheck("s3", parker.HealthCheckFunc(objectStorage.Ping))
 
 	repo := repository.New(pool, cfg.AllowUnscannedLocal)
+	if cfg.EnableDeletionSync {
+		repo = repository.NewWithDeletionSync(pool, cfg.AllowUnscannedLocal)
+		local := os.Getenv("ENV") == "local" || os.Getenv("ENV") == "test"
+		client, clientErr := privacy.NewClient(cfg.UsersPrivacyURL, cfg.UsersPrivacyToken, local)
+		if clientErr != nil {
+			return clientErr
+		}
+		if syncErr := privacy.PollOnce(context.Background(), client, repo, cfg.DeleteRetention); syncErr != nil {
+			return fmt.Errorf("initial media deletion sync unavailable")
+		}
+		app.AddHealthCheck("deletion-ledger", parker.HealthCheckFunc(repo.DeletionReady))
+		app.AddRunnable("media-deletion-sync", func(ctx context.Context) error {
+			return privacy.Consume(ctx, client, repo, cfg.DeleteRetention, app.Logger())
+		})
+	}
 	media := service.New(repo, objectStorage, cfg)
 	app.HTTP().HandleFunc("GET /metrics/scan", func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
