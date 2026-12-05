@@ -16,6 +16,14 @@ const localEnv = "local"
 // DefaultWorkerJobTimeout оставляет бюджет на сканирование и запись большого файла.
 const DefaultWorkerJobTimeout = 20 * time.Minute
 
+const (
+	DefaultWorkerPoll         = time.Second
+	DefaultWorkerBatchMaxJobs = 8
+	DefaultWorkerBatchMaxTime = 250 * time.Millisecond
+	HardMaxWorkerBatchJobs    = 64
+	HardMaxWorkerBatchTime    = 5 * time.Second
+)
+
 type Config struct {
 	InternalToken        string
 	GatewayToken         string
@@ -30,6 +38,8 @@ type Config struct {
 	DeleteRetention      time.Duration
 	WorkerPoll           time.Duration
 	WorkerJobTimeout     time.Duration
+	WorkerBatchMaxJobs   int
+	WorkerBatchMaxTime   time.Duration
 	UserQuotaBytes       int64
 	MaxMultipartSessions int
 	ClamAVAddress        string
@@ -78,8 +88,10 @@ func Load() (Config, error) {
 		DownloadTTL:          envDuration("MEDIA_DOWNLOAD_URL_TTL", 5*time.Minute),
 		SessionTTL:           envDuration("MEDIA_SESSION_TTL", 24*time.Hour),
 		DeleteRetention:      envDuration("MEDIA_DELETE_RETENTION", 7*24*time.Hour),
-		WorkerPoll:           envDuration("MEDIA_WORKER_POLL_INTERVAL", time.Second),
+		WorkerPoll:           envDuration("MEDIA_WORKER_POLL_INTERVAL", DefaultWorkerPoll),
 		WorkerJobTimeout:     DefaultWorkerJobTimeout,
+		WorkerBatchMaxJobs:   DefaultWorkerBatchMaxJobs,
+		WorkerBatchMaxTime:   DefaultWorkerBatchMaxTime,
 		UserQuotaBytes:       envInt64("MEDIA_USER_QUOTA_BYTES", 5<<30),
 		MaxMultipartSessions: int(min(envInt64("MEDIA_MAX_MULTIPART_SESSIONS", 4), 1000)),
 		ClamAVAddress:        env("MEDIA_CLAMAV_ADDR", "localhost:3310"),
@@ -115,6 +127,20 @@ func Load() (Config, error) {
 			return Config{}, fmt.Errorf("MEDIA_WORKER_JOB_TIMEOUT must be a positive duration")
 		}
 		cfg.WorkerJobTimeout = timeout
+	}
+	if value, exists := os.LookupEnv("MEDIA_WORKER_BATCH_MAX_JOBS"); exists {
+		jobs, err := strconv.Atoi(strings.TrimSpace(value))
+		if err != nil || jobs < 1 || jobs > HardMaxWorkerBatchJobs {
+			return Config{}, fmt.Errorf("MEDIA_WORKER_BATCH_MAX_JOBS must be between 1 and 64")
+		}
+		cfg.WorkerBatchMaxJobs = jobs
+	}
+	if value, exists := os.LookupEnv("MEDIA_WORKER_BATCH_MAX_TIME"); exists {
+		duration, err := time.ParseDuration(strings.TrimSpace(value))
+		if err != nil || duration <= 0 || duration > HardMaxWorkerBatchTime {
+			return Config{}, fmt.Errorf("MEDIA_WORKER_BATCH_MAX_TIME must be a positive duration not exceeding 5s")
+		}
+		cfg.WorkerBatchMaxTime = duration
 	}
 	if cfg.GatewayToken == "" {
 		cfg.GatewayToken = cfg.InternalToken
