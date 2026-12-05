@@ -47,6 +47,10 @@ type Processor struct {
 
 // NewProcessor создаёт worker обработки quarantine-файлов.
 func NewProcessor(repository *repository.Postgres, storage service.ObjectStorage, scanner *ClamAV, cfg config.Config, logger *slog.Logger) *Processor {
+	if cfg.WorkerJobTimeout <= 0 {
+		cfg.WorkerJobTimeout = config.DefaultWorkerJobTimeout
+	}
+
 	return &Processor{
 		repository: repository,
 		storage:    storage,
@@ -75,28 +79,30 @@ func (p *Processor) Run(ctx context.Context) error {
 
 // runOne выполняет периодическую очистку orphan avatars и обрабатывает одно задание очереди.
 func (p *Processor) runOne(ctx context.Context) error {
+	iteration, stop := context.WithTimeout(ctx, p.config.WorkerJobTimeout)
+	defer stop()
 	if time.Now().After(p.nextOrphanCleanup) {
-		if err := p.repository.ScheduleOrphanAvatars(ctx, 24*time.Hour, p.config.DeleteRetention); err != nil {
+		if err := p.repository.ScheduleOrphanAvatars(iteration, 24*time.Hour, p.config.DeleteRetention); err != nil {
 			return fmt.Errorf("запланировать orphan avatar cleanup: %w", err)
 		}
 		p.nextOrphanCleanup = time.Now().Add(time.Hour)
 	}
 	if p.config.EnableUploadCleanup && time.Now().After(p.nextUploadCleanup) {
 		p.nextUploadCleanup = time.Now().Add(time.Minute)
-		cleanup, cancel := context.WithTimeout(ctx, 5*time.Second)
+		cleanup, cancel := context.WithTimeout(iteration, 5*time.Second)
 		if err := p.sweep(cleanup, time.Now()); err != nil {
 			p.logger.WarnContext(ctx, "media cleanup failed", "error", err)
 		}
 		cancel()
 	}
-	job, found, err := p.repository.ClaimJob(ctx, p.config.EnableUploadCleanup)
+	job, found, err := p.repository.ClaimJob(iteration, p.config.EnableUploadCleanup)
 	if err != nil {
 		return fmt.Errorf("получить media job: %w", err)
 	}
 	if !found {
 		return nil
 	}
-	jobCtx, release := p.keepLease(ctx, job)
+	jobCtx, release := p.keepLease(iteration, job)
 	defer release()
 	switch job.Kind {
 	case "scan_and_process":
@@ -108,15 +114,20 @@ func (p *Processor) runOne(ctx context.Context) error {
 	default:
 		err = fmt.Errorf("неподдерживаемый job kind %s", job.Kind)
 	}
+	cause := context.Cause(jobCtx)
+	// Heartbeat должен остановиться до фиксации retry и освобождения lease.
+	release()
 	if err != nil {
 		retryCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
 		defer cancel()
 		var retryErr error
 		switch {
-		case errors.Is(err, repository.ErrLeaseLost), errors.Is(context.Cause(jobCtx), repository.ErrLeaseLost):
+		case errors.Is(err, repository.ErrLeaseLost), errors.Is(cause, repository.ErrLeaseLost):
 			return repository.ErrLeaseLost
 		case errors.Is(err, repository.ErrScanCancelled):
 			return p.repository.CompleteJob(retryCtx, job)
+		case errors.Is(cause, context.DeadlineExceeded):
+			retryErr = p.repository.RetryJob(retryCtx, job, errors.Join(err, cause))
 		case errors.Is(err, errScanUnavailable):
 			retryErr = p.repository.RetryScanJob(retryCtx, job)
 		default:
@@ -148,6 +159,9 @@ func (p *Processor) keepLease(ctx context.Context, job domain.Job) (context.Cont
 				err := p.repository.RenewJob(request, job)
 				stop()
 				if err != nil {
+					if ctx.Err() != nil {
+						return
+					}
 					cancel(errors.Join(repository.ErrLeaseLost, err))
 
 					return
@@ -204,6 +218,8 @@ func (p *Processor) process(ctx context.Context, job domain.Job) error {
 
 		return fmt.Errorf("читать quarantine object: %w", err)
 	}
+	body, closeBody := cancelReadOnDone(scanCtx, body)
+	defer func() { _ = closeBody() }()
 	hash := sha256.New()
 	limited := &io.LimitedReader{R: body, N: file.SizeBytes + 1}
 	input := io.TeeReader(limited, io.MultiWriter(temporary, hash))
@@ -215,11 +231,12 @@ func (p *Processor) process(ctx context.Context, job domain.Job) error {
 	} else {
 		_, scanErr = io.Copy(io.Discard, input)
 	}
-	closeBodyErr := body.Close()
+	readContextErr := scanCtx.Err()
+	closeBodyErr := closeBody()
 	closeTempErr := temporary.Close()
 	cancelScan()
-	if scanErr != nil || closeBodyErr != nil || closeTempErr != nil {
-		return fmt.Errorf("read and scan quarantine object: %w", errors.Join(scanErr, closeBodyErr, closeTempErr))
+	if readErr := errors.Join(scanErr, closeBodyErr, closeTempErr, readContextErr); readErr != nil {
+		return fmt.Errorf("read and scan quarantine object: %w", readErr)
 	}
 	if limited.N != 1 || !strings.EqualFold(hex.EncodeToString(hash.Sum(nil)), file.ChecksumSHA256) {
 		return p.reject(ctx, job, session, apperror.UploadIntegrityFailed)

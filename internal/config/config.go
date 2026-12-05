@@ -13,6 +13,9 @@ import (
 
 const localEnv = "local"
 
+// DefaultWorkerJobTimeout оставляет бюджет на сканирование и запись большого файла.
+const DefaultWorkerJobTimeout = 20 * time.Minute
+
 type Config struct {
 	InternalToken        string
 	GatewayToken         string
@@ -26,6 +29,7 @@ type Config struct {
 	SessionTTL           time.Duration
 	DeleteRetention      time.Duration
 	WorkerPoll           time.Duration
+	WorkerJobTimeout     time.Duration
 	UserQuotaBytes       int64
 	MaxMultipartSessions int
 	ClamAVAddress        string
@@ -75,6 +79,7 @@ func Load() (Config, error) {
 		SessionTTL:           envDuration("MEDIA_SESSION_TTL", 24*time.Hour),
 		DeleteRetention:      envDuration("MEDIA_DELETE_RETENTION", 7*24*time.Hour),
 		WorkerPoll:           envDuration("MEDIA_WORKER_POLL_INTERVAL", time.Second),
+		WorkerJobTimeout:     DefaultWorkerJobTimeout,
 		UserQuotaBytes:       envInt64("MEDIA_USER_QUOTA_BYTES", 5<<30),
 		MaxMultipartSessions: int(min(envInt64("MEDIA_MAX_MULTIPART_SESSIONS", 4), 1000)),
 		ClamAVAddress:        env("MEDIA_CLAMAV_ADDR", "localhost:3310"),
@@ -103,6 +108,13 @@ func Load() (Config, error) {
 			PartSize:           envInt64("MEDIA_MULTIPART_PART_SIZE", 16<<20),
 			MaxImagePixels:     min(envInt64("MEDIA_MAX_IMAGE_PIXELS", render.MaxPixels), render.MaxPixels),
 		},
+	}
+	if value, exists := os.LookupEnv("MEDIA_WORKER_JOB_TIMEOUT"); exists {
+		timeout, err := time.ParseDuration(strings.TrimSpace(value))
+		if err != nil || timeout <= 0 {
+			return Config{}, fmt.Errorf("MEDIA_WORKER_JOB_TIMEOUT must be a positive duration")
+		}
+		cfg.WorkerJobTimeout = timeout
 	}
 	if cfg.GatewayToken == "" {
 		cfg.GatewayToken = cfg.InternalToken
