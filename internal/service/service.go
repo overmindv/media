@@ -264,21 +264,14 @@ func (s *Service) GetFile(ctx context.Context, id string, actor domain.Actor) (d
 
 // ListFiles возвращает страницу файлов текущего пользователя.
 func (s *Service) ListFiles(ctx context.Context, actor domain.Actor, status string, limit, offset int) (domain.FileList, error) {
-	if actor.UserID == "" {
-		return domain.FileList{}, apperror.New(apperror.PermissionDenied, "требуется авторизация", http.StatusForbidden)
+	if err := validateFileList(actor, status); err != nil {
+		return domain.FileList{}, err
 	}
-	if limit < 1 || limit > 100 {
-		limit = 20
+	if limit < 1 || limit > domain.MaxFilePageSize {
+		limit = domain.DefaultFilePageSize
 	}
 	if offset < 0 {
 		offset = 0
-	}
-
-	if status != "" {
-		valid := map[string]bool{"pending_upload": true, "quarantined": true, "processing": true, "ready": true, "rejected": true, "deleted": true}
-		if !valid[status] {
-			return domain.FileList{}, apperror.New(apperror.ValidationError, "неизвестный статус файла", http.StatusBadRequest)
-		}
 	}
 
 	return s.repository.ListFiles(ctx, actor.UserID, status, limit, offset)

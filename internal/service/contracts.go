@@ -21,6 +21,7 @@ type Repository interface {
 	GetObjectKey(context.Context, string, string) (string, error)
 	CompleteUpload(context.Context, string, func(context.Context, domain.UploadSession) (string, error)) (domain.File, error)
 	ListFiles(context.Context, string, string, int, int) (domain.FileList, error)
+	ListFilesPage(context.Context, string, string, int, *domain.FilePosition) ([]domain.File, error)
 	SoftDeleteFile(context.Context, string, time.Time) error
 	ResolvePublicFiles(context.Context, []string, []string) ([]domain.PublicFile, error)
 	ReplaceAvatarBinding(context.Context, string, *string) error

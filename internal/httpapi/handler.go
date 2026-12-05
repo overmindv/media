@@ -7,7 +7,6 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
-	"strconv"
 	"strings"
 	"time"
 
@@ -99,13 +98,6 @@ func (h *Handler) completeUpload(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) getFile(w http.ResponseWriter, r *http.Request) {
 	result, err := h.service.GetFile(r.Context(), r.PathValue("id"), actorFromRequest(r))
-	h.respond(w, http.StatusOK, result, err)
-}
-
-func (h *Handler) listFiles(w http.ResponseWriter, r *http.Request) {
-	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
-	offset, _ := strconv.Atoi(r.URL.Query().Get("offset"))
-	result, err := h.service.ListFiles(r.Context(), actorFromRequest(r), r.URL.Query().Get("status"), limit, offset)
 	h.respond(w, http.StatusOK, result, err)
 }
 
