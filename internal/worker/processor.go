@@ -50,6 +50,17 @@ func NewProcessor(repository *repository.Postgres, storage service.ObjectStorage
 	if cfg.WorkerJobTimeout <= 0 {
 		cfg.WorkerJobTimeout = config.DefaultWorkerJobTimeout
 	}
+	if cfg.WorkerPoll <= 0 {
+		cfg.WorkerPoll = config.DefaultWorkerPoll
+	}
+	if cfg.WorkerBatchMaxJobs <= 0 {
+		cfg.WorkerBatchMaxJobs = config.DefaultWorkerBatchMaxJobs
+	}
+	cfg.WorkerBatchMaxJobs = min(cfg.WorkerBatchMaxJobs, config.HardMaxWorkerBatchJobs)
+	if cfg.WorkerBatchMaxTime <= 0 {
+		cfg.WorkerBatchMaxTime = config.DefaultWorkerBatchMaxTime
+	}
+	cfg.WorkerBatchMaxTime = min(cfg.WorkerBatchMaxTime, config.HardMaxWorkerBatchTime)
 
 	return &Processor{
 		repository: repository,
@@ -63,27 +74,31 @@ func NewProcessor(repository *repository.Postgres, storage service.ObjectStorage
 
 // Run опрашивает PostgreSQL queue до отмены context.
 func (p *Processor) Run(ctx context.Context) error {
-	ticker := time.NewTicker(p.config.WorkerPoll)
-	defer ticker.Stop()
-	for {
-		if err := p.runOne(ctx); err != nil {
+	timer := time.NewTimer(p.config.WorkerPoll)
+	defer timer.Stop()
+	for ctx.Err() == nil {
+		if err := drainBatch(ctx, p.config.WorkerBatchMaxJobs, p.config.WorkerBatchMaxTime, p.runOne); err != nil && ctx.Err() == nil {
 			p.logger.Error("media worker iteration failed", "error", err)
 		}
+		// Полное ожидание после пачки: старый тик не должен обходить backoff.
+		timer.Reset(p.config.WorkerPoll)
 		select {
 		case <-ctx.Done():
 			return nil
-		case <-ticker.C:
+		case <-timer.C:
 		}
 	}
+
+	return nil
 }
 
 // runOne выполняет периодическую очистку orphan avatars и обрабатывает одно задание очереди.
-func (p *Processor) runOne(ctx context.Context) error {
+func (p *Processor) runOne(ctx context.Context) (bool, error) {
 	iteration, stop := context.WithTimeout(ctx, p.config.WorkerJobTimeout)
 	defer stop()
 	if time.Now().After(p.nextOrphanCleanup) {
 		if err := p.repository.ScheduleOrphanAvatars(iteration, 24*time.Hour, p.config.DeleteRetention); err != nil {
-			return fmt.Errorf("запланировать orphan avatar cleanup: %w", err)
+			return false, fmt.Errorf("запланировать orphan avatar cleanup: %w", err)
 		}
 		p.nextOrphanCleanup = time.Now().Add(time.Hour)
 	}
@@ -97,10 +112,10 @@ func (p *Processor) runOne(ctx context.Context) error {
 	}
 	job, found, err := p.repository.ClaimJob(iteration, p.config.EnableUploadCleanup)
 	if err != nil {
-		return fmt.Errorf("получить media job: %w", err)
+		return false, fmt.Errorf("получить media job: %w", err)
 	}
 	if !found {
-		return nil
+		return false, nil
 	}
 	jobCtx, release := p.keepLease(iteration, job)
 	defer release()
@@ -123,9 +138,9 @@ func (p *Processor) runOne(ctx context.Context) error {
 		var retryErr error
 		switch {
 		case errors.Is(err, repository.ErrLeaseLost), errors.Is(cause, repository.ErrLeaseLost):
-			return repository.ErrLeaseLost
+			return true, repository.ErrLeaseLost
 		case errors.Is(err, repository.ErrScanCancelled):
-			return p.repository.CompleteJob(retryCtx, job)
+			return true, p.repository.CompleteJob(retryCtx, job)
 		case errors.Is(cause, context.DeadlineExceeded):
 			retryErr = p.repository.RetryJob(retryCtx, job, errors.Join(err, cause))
 		case errors.Is(err, errScanUnavailable):
@@ -134,13 +149,13 @@ func (p *Processor) runOne(ctx context.Context) error {
 			retryErr = p.repository.RetryJob(retryCtx, job, err)
 		}
 		if retryErr != nil {
-			return fmt.Errorf("обработка и постановка retry: %w", errors.Join(err, retryErr))
+			return true, fmt.Errorf("обработка и постановка retry: %w", errors.Join(err, retryErr))
 		}
 
-		return err
+		return true, err
 	}
 
-	return nil
+	return true, nil
 }
 
 func (p *Processor) keepLease(ctx context.Context, job domain.Job) (context.Context, func()) {
