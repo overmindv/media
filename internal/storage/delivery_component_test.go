@@ -4,6 +4,7 @@ package storage
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/url"
 	"os"
@@ -19,6 +20,7 @@ import (
 )
 
 func TestMinIODelivery(t *testing.T) {
+	t.Parallel()
 	endpoint := os.Getenv("DELIVERY_TEST_S3_URL")
 	if endpoint == "" {
 		t.Skip("dedicated MinIO with the public variant policy is required")
@@ -42,11 +44,11 @@ func TestMinIODelivery(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if got, header := deliveryGet(t, endpoint+"/media/"+public); got != 200 || header.Get("Content-Type") != "image/webp" {
+	if got, header := deliveryGet(t, endpoint, endpoint+"/media/"+public); got != 200 || header.Get("Content-Type") != "image/webp" {
 		t.Error("public preview response", got, header.Get("Content-Type"))
 	}
 	for _, key := range []string{private, legacy, notWebP, ""} {
-		if status, _ := deliveryGet(t, endpoint+"/media/"+key); status != http.StatusForbidden {
+		if status, _ := deliveryGet(t, endpoint, endpoint+"/media/"+key); status != http.StatusForbidden {
 			t.Error("anonymous access must be denied", key, status)
 		}
 	}
@@ -63,7 +65,7 @@ func TestMinIODelivery(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if status, _ := deliveryGet(t, endpoint+"/media/"+key); status != http.StatusForbidden {
+		if status, _ := deliveryGet(t, endpoint, endpoint+"/media/"+key); status != http.StatusForbidden {
 			t.Error("anonymous original must be denied", status)
 		}
 		signed, err := s.PresignGet(ctx, "media", key, 10*time.Second, true)
@@ -74,7 +76,7 @@ func TestMinIODelivery(t *testing.T) {
 		if err != nil || parsed.Query().Get("X-Amz-Expires") != "10" {
 			t.Fatal("unexpected signature expiry")
 		}
-		code, h := deliveryGet(t, signed)
+		code, h := deliveryGet(t, endpoint, signed)
 		if code != 200 || h.Get("Content-Type") != "application/octet-stream" ||
 			h.Get("Content-Disposition") != "attachment" || h.Get("Cache-Control") != privateCacheControl {
 			t.Error("unsafe download response", code, h.Get("Content-Type"), h.Get("Content-Disposition"), h.Get("Cache-Control"))
@@ -84,23 +86,47 @@ func TestMinIODelivery(t *testing.T) {
 			t.Fatal(err)
 		}
 		time.Sleep(2200 * time.Millisecond)
-		if code, _ := deliveryGet(t, short); code != http.StatusForbidden {
+		if code, _ := deliveryGet(t, endpoint, short); code != http.StatusForbidden {
 			t.Error("expired signature should be rejected", code)
 		}
 	}
 }
 
-func deliveryGet(t *testing.T, target string) (int, http.Header) {
+func checkedDeliveryURL(endpoint, target string) (string, error) {
+	base, baseErr := url.Parse(endpoint)
+	request, requestErr := url.Parse(target)
+	if baseErr != nil || requestErr != nil || base == nil || request == nil ||
+		(base.Scheme != "http" && base.Scheme != "https") || base.Hostname() == "" ||
+		base.User != nil || base.RawQuery != "" || base.Fragment != "" || base.Opaque != "" ||
+		request.Scheme != base.Scheme || !strings.EqualFold(request.Host, base.Host) ||
+		request.User != nil || request.Fragment != "" || request.Opaque != "" {
+		return "", errors.New("test request must use the selected MinIO origin")
+	}
+
+	return request.String(), nil
+}
+
+func deliveryGet(t *testing.T, endpoint, target string) (int, http.Header) {
 	t.Helper()
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, target, nil)
+	checked, checkErr := checkedDeliveryURL(endpoint, target)
+	if checkErr != nil {
+		t.Fatal(checkErr)
+	}
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, checked, nil) //nolint:gosec // G704: адрес проверен по выбранному origin фикстуры.
 	if err != nil {
 		t.Fatal("invalid test URL")
 	}
-	client := &http.Client{Timeout: 5 * time.Second}
-	response, err := client.Do(req)
+	client := &http.Client{
+		Timeout: 5 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+	response, err := client.Do(req) //nolint:gosec // G704: тот же origin, автоматические redirect запрещены.
 	if err != nil {
 		t.Fatal("MinIO test request failed")
 	}
 	defer func() { _ = response.Body.Close() }()
+
 	return response.StatusCode, response.Header
 }

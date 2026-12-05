@@ -25,15 +25,16 @@ import (
 	"github.com/overmindv/media/internal/testutil"
 )
 
+//nolint:paralleltest // Тест меняет env и запускает миграции Parker.
 func TestRepairCommandOnIsolatedCopy(t *testing.T) {
 	endpoint := os.Getenv("REPAIR_TEST_S3_URL")
 	if endpoint == "" {
 		t.Skip("isolated repair MinIO required")
 	}
 	access, secret := os.Getenv("REPAIR_TEST_S3_ACCESS_KEY"), os.Getenv("REPAIR_TEST_S3_SECRET_KEY")
-	cfg, err := awsconfig.LoadDefaultConfig(t.Context(), awsconfig.WithRegion("us-east-1"),
+	cfg, configErr := awsconfig.LoadDefaultConfig(t.Context(), awsconfig.WithRegion("us-east-1"),
 		awsconfig.WithCredentialsProvider(credentials.NewStaticCredentialsProvider(access, secret, "")))
-	if err != nil {
+	if configErr != nil {
 		t.Fatal("load fixture storage client")
 	}
 	sdk := s3.NewFromConfig(cfg, func(options *s3.Options) { options.BaseEndpoint = aws.String(endpoint); options.UsePathStyle = true })
@@ -50,8 +51,8 @@ func TestRepairCommandOnIsolatedCopy(t *testing.T) {
 		t.Fatal(err)
 	}
 	pool := testutil.Postgres(t)
-	database, err := url.Parse(os.Getenv("COMPONENT_TEST_DSN"))
-	if err != nil || (database.Scheme != "postgres" && database.Scheme != "postgresql") {
+	database, parseErr := url.Parse(os.Getenv("COMPONENT_TEST_DSN"))
+	if parseErr != nil || (database.Scheme != "postgres" && database.Scheme != "postgresql") {
 		t.Fatal("component fixture requires a PostgreSQL URL")
 	}
 	query := database.Query()
@@ -81,6 +82,7 @@ func TestRepairCommandOnIsolatedCopy(t *testing.T) {
 		if err := json.Unmarshal(output.Bytes(), &result); err != nil {
 			t.Fatal(err)
 		}
+
 		return result
 	}
 	if result := invoke("--observe"); result.Observed != 1 {

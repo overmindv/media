@@ -15,9 +15,15 @@ import (
 	"github.com/overmindv/media/internal/testutil"
 )
 
+const (
+	componentImageMIME = "image/png"
+	componentScanKind  = "scan_and_process"
+)
+
 // Each test owns a schema, including its Goose history, on the supplied test database.
 func componentRepository(t *testing.T) *Postgres {
 	t.Helper()
+
 	return New(testutil.Postgres(t), false)
 }
 
@@ -36,9 +42,11 @@ func uploadFixture() (domain.File, domain.UploadSession) {
 		Checksum: file.ChecksumSHA256, ContentType: file.DeclaredContentType,
 		ExpiresAt: now.Add(time.Hour),
 	}
+
 	return file, session
 }
 
+//nolint:paralleltest // Миграции Parker меняют глобальное состояние Goose.
 func TestPostgresUploadCompletionIsIdempotent(t *testing.T) {
 	repo := componentRepository(t)
 	ctx := context.Background()
@@ -46,31 +54,31 @@ func TestPostgresUploadCompletionIsIdempotent(t *testing.T) {
 	if err := repo.CreateUpload(ctx, file, session, testutil.UploadQuota()); err != nil {
 		t.Fatal(err)
 	}
-	stored, err := repo.GetFile(ctx, file.ID)
-	if err != nil {
-		t.Fatal(err)
+	stored, readErr := repo.GetFile(ctx, file.ID)
+	if readErr != nil {
+		t.Fatal(readErr)
 	}
 	if stored.ID != file.ID || stored.OwnerUserID != file.OwnerUserID || stored.Status != domain.StatusPendingUpload {
 		t.Fatalf("unexpected stored file: %+v", stored)
 	}
-	size, err := repo.ActiveSize(ctx, file.OwnerUserID)
-	if err != nil || size != 1024 {
-		t.Fatalf("active size = %d, err = %v; want 1024", size, err)
+	size, sizeErr := repo.ActiveSize(ctx, file.OwnerUserID)
+	if sizeErr != nil || size != 1024 {
+		t.Fatal("active size:", size, sizeErr, "want 1024")
 	}
 	for range 2 {
 		completed, err := repo.CompleteUpload(ctx, file.ID, func(context.Context, domain.UploadSession) (string, error) {
-			return "image/png", nil
+			return componentImageMIME, nil
 		})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if completed.Status != domain.StatusQuarantined || completed.DetectedContentType != "image/png" {
+		if completed.Status != domain.StatusQuarantined || completed.DetectedContentType != componentImageMIME {
 			t.Fatalf("unexpected completed file: %+v", completed)
 		}
 	}
-	storedSession, err := repo.GetUploadSession(ctx, file.ID)
-	if err != nil {
-		t.Fatal(err)
+	storedSession, sessionErr := repo.GetUploadSession(ctx, file.ID)
+	if sessionErr != nil {
+		t.Fatal(sessionErr)
 	}
 	if storedSession.CompletedAt == nil || storedSession.ObjectKey != session.ObjectKey {
 		t.Fatalf("unexpected upload session: %+v", storedSession)
@@ -87,7 +95,7 @@ func TestPostgresUploadCompletionIsIdempotent(t *testing.T) {
 	if err != nil || !found {
 		t.Fatalf("claim upload job: found=%v, err=%v", found, err)
 	}
-	if job.FileID != file.ID || job.Kind != "scan_and_process" || job.Attempts != 1 {
+	if job.FileID != file.ID || job.Kind != componentScanKind || job.Attempts != 1 {
 		t.Fatalf("unexpected upload job: %+v", job)
 	}
 	if _, found, err := repo.ClaimJob(ctx, false); err != nil || found {
@@ -95,6 +103,7 @@ func TestPostgresUploadCompletionIsIdempotent(t *testing.T) {
 	}
 }
 
+//nolint:paralleltest // Миграции Parker меняют глобальное состояние Goose.
 func TestPostgresCreateUploadRollsBackWithoutSession(t *testing.T) {
 	repo := componentRepository(t)
 	ctx := context.Background()
@@ -113,6 +122,7 @@ func TestPostgresCreateUploadRollsBackWithoutSession(t *testing.T) {
 	}
 }
 
+//nolint:paralleltest // Миграции Parker меняют глобальное состояние Goose.
 func TestPostgresListFilePaginationAndTypes(t *testing.T) {
 	repo := componentRepository(t)
 	ctx := t.Context()

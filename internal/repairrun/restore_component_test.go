@@ -36,9 +36,9 @@ func copyStore(t *testing.T, versioned bool) (*storage.S3, *s3.Client, string) {
 		t.Skip("isolated repair MinIO required")
 	}
 	access, secret := os.Getenv("REPAIR_TEST_S3_ACCESS_KEY"), os.Getenv("REPAIR_TEST_S3_SECRET_KEY")
-	cfg, err := awsconfig.LoadDefaultConfig(t.Context(), awsconfig.WithRegion("us-east-1"),
+	cfg, configErr := awsconfig.LoadDefaultConfig(t.Context(), awsconfig.WithRegion("us-east-1"),
 		awsconfig.WithCredentialsProvider(credentials.NewStaticCredentialsProvider(access, secret, "")))
-	if err != nil {
+	if configErr != nil {
 		t.Fatal("load fixture storage client")
 	}
 	sdk := s3.NewFromConfig(cfg, func(options *s3.Options) { options.BaseEndpoint = aws.String(endpoint); options.UsePathStyle = true })
@@ -57,6 +57,7 @@ func copyStore(t *testing.T, versioned bool) (*storage.S3, *s3.Client, string) {
 	if err != nil {
 		t.Fatal(err)
 	}
+
 	return objects, sdk, bucket
 }
 
@@ -79,9 +80,11 @@ func seedRestoredFile(t *testing.T, pool *pgxpool.Pool, key, owner string, retir
 			t.Fatal(err)
 		}
 	}
+
 	return file
 }
 
+//nolint:paralleltest // Миграции Parker меняют глобальное состояние Goose.
 func TestRestoredBucketRepairKeepsUsedFilesAndErasesAllOldVersions(t *testing.T) {
 	objects, sdk, bucket := copyStore(t, true)
 	pool := testutil.Postgres(t)
@@ -109,9 +112,9 @@ func TestRestoredBucketRepairKeepsUsedFilesAndErasesAllOldVersions(t *testing.T)
 	if _, err := sdk.DeleteObject(ctx, &s3.DeleteObjectInput{Bucket: &bucket, Key: aws.String("originals/returned")}); err != nil {
 		t.Fatal(err)
 	}
-	usedBefore, err := objects.RepairSnapshot(ctx, bucket, usedKey)
-	if err != nil {
-		t.Fatal(err)
+	usedBefore, snapshotErr := objects.RepairSnapshot(ctx, bucket, usedKey)
+	if snapshotErr != nil {
+		t.Fatal(snapshotErr)
 	}
 	event := privacy.Deletion{EventID: uuid.NewString(), EventType: "user.deleted.v1", SchemaVersion: 1,
 		AggregateID: owner, AggregateVersion: 1, OccurredAt: now.Add(-30 * 24 * time.Hour)}
@@ -130,9 +133,9 @@ func TestRestoredBucketRepairKeepsUsedFilesAndErasesAllOldVersions(t *testing.T)
 		}
 	}))
 	defer ledger.Close()
-	client, err := privacy.NewClient(ledger.URL, token, true)
-	if err != nil {
-		t.Fatal(err)
+	client, clientErr := privacy.NewClient(ledger.URL, token, true)
+	if clientErr != nil {
+		t.Fatal(clientErr)
 	}
 	if err := privacy.Sync(ctx, client, repo, 20, now); err != nil {
 		t.Fatal(err)
@@ -153,36 +156,36 @@ func TestRestoredBucketRepairKeepsUsedFilesAndErasesAllOldVersions(t *testing.T)
 		t.Fatal("repair skipped retention", before, err)
 	}
 	now = now.Add(8 * 24 * time.Hour)
-	if err := privacy.Sync(ctx, client, repo, 20, now); err != nil {
-		t.Fatal(err)
+	if syncErr := privacy.Sync(ctx, client, repo, 20, now); syncErr != nil {
+		t.Fatal(syncErr)
 	}
 	result, err := runner.Apply(ctx, "originals/", 20)
 	if err != nil || result.Erased != 3 || result.Blocked != 1 {
 		t.Fatal("restore repair failed", result, err)
 	}
 	for _, key := range []string{"originals/orphan", "originals/returned", "originals/personal"} {
-		remaining, err := objects.RepairSnapshot(ctx, bucket, key)
-		if err != nil || len(remaining) != 0 {
-			t.Error("historical versions retained", key, err)
+		remaining, remainingErr := objects.RepairSnapshot(ctx, bucket, key)
+		if remainingErr != nil || len(remaining) != 0 {
+			t.Error("historical versions retained", key, remainingErr)
 		}
 	}
 	usedAfter, err := objects.RepairSnapshot(ctx, bucket, usedKey)
 	if err != nil || !usedAfter.SubsetOf(usedBefore) || len(usedAfter) != len(usedBefore) {
 		t.Error("referenced publication changed", err)
 	}
-	if key, err := repo.PublishedAttachmentKey(ctx, ref); err != nil || key != usedKey {
-		t.Error("publication attachment became unreadable", err)
+	if key, attachmentErr := repo.PublishedAttachmentKey(ctx, ref); attachmentErr != nil || key != usedKey {
+		t.Error("publication attachment became unreadable", attachmentErr)
 	}
 	var status, name string
-	if err := pool.QueryRow(ctx, `SELECT status,original_name FROM files WHERE id=$1`, used).Scan(&status, &name); err != nil || status != "ready" || name != "" {
-		t.Error("shared attachment was removed or metadata retained", err)
+	if statusErr := pool.QueryRow(ctx, `SELECT status,original_name FROM files WHERE id=$1`, used).Scan(&status, &name); statusErr != nil || status != "ready" || name != "" {
+		t.Error("shared attachment was removed or metadata retained", statusErr)
 	}
-	if err := pool.QueryRow(ctx, `SELECT status FROM files WHERE id=$1`, missing).Scan(&status); err != nil || status != "quarantined" {
-		t.Error("missing original was not blocked", err)
+	if statusErr := pool.QueryRow(ctx, `SELECT status FROM files WHERE id=$1`, missing).Scan(&status); statusErr != nil || status != "quarantined" {
+		t.Error("missing original was not blocked", statusErr)
 	}
 	var auditBefore, auditAfter int
-	if err := pool.QueryRow(ctx, `SELECT count(*) FROM media_repair_audit`).Scan(&auditBefore); err != nil {
-		t.Fatal(err)
+	if auditErr := pool.QueryRow(ctx, `SELECT count(*) FROM media_repair_audit`).Scan(&auditBefore); auditErr != nil {
+		t.Fatal(auditErr)
 	}
 	repeated, err := runner.Apply(ctx, "originals/", 20)
 	if err != nil || repeated.Scanned != 0 {
@@ -195,6 +198,7 @@ func TestRestoredBucketRepairKeepsUsedFilesAndErasesAllOldVersions(t *testing.T)
 }
 
 func TestRepairRefusesUnversionedStorage(t *testing.T) {
+	t.Parallel()
 	objects, _, bucket := copyStore(t, false)
 	if err := objects.VerifyRepairBucket(t.Context(), bucket); !errors.Is(err, repair.ErrUnsafe) {
 		t.Error("unversioned storage accepted", err)
@@ -202,14 +206,15 @@ func TestRepairRefusesUnversionedStorage(t *testing.T) {
 }
 
 func TestLegacyNullVersionIsRemovedOnlyAfterVersioningIsEnabled(t *testing.T) {
+	t.Parallel()
 	objects, sdk, bucket := copyStore(t, false)
 	key := "originals/legacy"
 	if err := objects.Put(t.Context(), bucket, key, "text/plain", strings.NewReader("old"), 3); err != nil {
 		t.Fatal(err)
 	}
-	before, err := objects.RepairSnapshot(t.Context(), bucket, key)
-	if err != nil || len(before) != 1 || before[0].ID != "null" {
-		t.Fatal("legacy fixture has no null version", err)
+	before, snapshotErr := objects.RepairSnapshot(t.Context(), bucket, key)
+	if snapshotErr != nil || len(before) != 1 || before[0].ID != "null" {
+		t.Fatal("legacy fixture has no null version", snapshotErr)
 	}
 	if err := objects.DeleteRepairVersions(t.Context(), bucket, key, before); !errors.Is(err, repair.ErrUnsafe) {
 		t.Fatal("unversioned deletion was not refused", err)
@@ -225,8 +230,8 @@ func TestLegacyNullVersionIsRemovedOnlyAfterVersioningIsEnabled(t *testing.T) {
 	if err != nil || len(versions) != 2 {
 		t.Fatal("legacy and named versions not listed", err)
 	}
-	if err := objects.DeleteRepairVersions(t.Context(), bucket, key, versions); err != nil {
-		t.Fatal(err)
+	if deleteErr := objects.DeleteRepairVersions(t.Context(), bucket, key, versions); deleteErr != nil {
+		t.Fatal(deleteErr)
 	}
 	remaining, err := objects.RepairSnapshot(t.Context(), bucket, key)
 	if err != nil || len(remaining) != 0 {
@@ -245,11 +250,14 @@ func (s *interruptedStore) DeleteRepairVersions(ctx context.Context, bucket, key
 		if err := s.Objects.DeleteRepairVersions(ctx, bucket, key, expected); err != nil {
 			return err
 		}
+
 		return errors.New("synthetic lost response after deletion")
 	}
+
 	return s.Objects.DeleteRepairVersions(ctx, bucket, key, expected)
 }
 
+//nolint:paralleltest // Миграции Parker меняют глобальное состояние Goose.
 func TestRepairRetriesLostDeletionResponseWithoutTouchingNewVersion(t *testing.T) {
 	objects, _, bucket := copyStore(t, true)
 	pool := testutil.Postgres(t)
@@ -282,6 +290,7 @@ func TestRepairRetriesLostDeletionResponseWithoutTouchingNewVersion(t *testing.T
 	}
 }
 
+//nolint:paralleltest // Миграции Parker меняют глобальное состояние Goose.
 func TestRepairFinishesAfterLostResponseWithoutRepeatingVersionDeletion(t *testing.T) {
 	objects, _, bucket := copyStore(t, true)
 	repo := repository.New(testutil.Postgres(t), false)

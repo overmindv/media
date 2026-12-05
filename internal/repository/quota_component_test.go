@@ -15,6 +15,7 @@ import (
 	"github.com/overmindv/media/internal/testutil"
 )
 
+//nolint:paralleltest // Миграции Parker меняют глобальное состояние Goose.
 func TestConcurrentIntentsCannotOversubscribeQuota(t *testing.T) {
 	repo := componentRepository(t)
 	owner := uuid.NewString()
@@ -23,11 +24,11 @@ func TestConcurrentIntentsCannotOversubscribeQuota(t *testing.T) {
 	start := make(chan struct{})
 	results := make(chan error, 2)
 	for _, worker := range []*Postgres{repo, New(repo.pool, false)} {
-		file, session := uploadFixture()
-		file.OwnerUserID = owner
+		candidate, upload := uploadFixture()
+		candidate.OwnerUserID = owner
 		go func() {
 			<-start
-			results <- worker.CreateUpload(t.Context(), file, session, quota)
+			results <- worker.CreateUpload(t.Context(), candidate, upload, quota)
 		}()
 	}
 	close(start)
@@ -46,6 +47,7 @@ func TestConcurrentIntentsCannotOversubscribeQuota(t *testing.T) {
 	checkUsed(t, repo, owner, session.ExpectedSize)
 }
 
+//nolint:paralleltest // Миграции Parker меняют глобальное состояние Goose.
 func TestMultipartSlotsReleaseOnExpiryAndFailure(t *testing.T) {
 	repo := componentRepository(t)
 	owner := uuid.NewString()
@@ -86,6 +88,7 @@ func TestMultipartSlotsReleaseOnExpiryAndFailure(t *testing.T) {
 	checkUsed(t, repo, owner, 0)
 }
 
+//nolint:paralleltest // Миграции Parker меняют глобальное состояние Goose.
 func TestReadyDedupChargesOncePerOwner(t *testing.T) {
 	repo := componentRepository(t)
 	owner, other := uuid.NewString(), uuid.NewString()
@@ -111,6 +114,7 @@ func TestReadyDedupChargesOncePerOwner(t *testing.T) {
 	checkUsed(t, repo, other, charge)
 }
 
+//nolint:paralleltest // Миграции Parker меняют глобальное состояние Goose.
 func TestTerminalScanFailureReleasesReservation(t *testing.T) {
 	repo := componentRepository(t)
 	owner := uuid.NewString()
@@ -131,6 +135,7 @@ func TestTerminalScanFailureReleasesReservation(t *testing.T) {
 	checkUsed(t, repo, owner, 0)
 }
 
+//nolint:paralleltest // Миграции Parker меняют глобальное состояние Goose.
 func TestQuotaMigrationCountsExistingFiles(t *testing.T) {
 	owner := uuid.NewString()
 	pendingID, failedID := uuid.NewString(), uuid.NewString()
@@ -191,6 +196,7 @@ func quotaUpload(owner string, mode domain.UploadMode) (domain.File, domain.Uplo
 	file, session := uploadFixture()
 	file.OwnerUserID = owner
 	session.Mode = mode
+
 	return file, session
 }
 
@@ -206,6 +212,7 @@ func reserveAndComplete(t *testing.T, repo *Postgres, owner string) domain.File 
 	if err != nil {
 		t.Fatal(err)
 	}
+
 	return file
 }
 

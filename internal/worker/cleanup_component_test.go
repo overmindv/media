@@ -20,6 +20,7 @@ import (
 	"github.com/overmindv/media/internal/testutil"
 )
 
+//nolint:paralleltest // Миграции Parker меняют глобальное состояние Goose.
 func TestWorkerRetriesMultipartCleanup(t *testing.T) {
 	ctx := t.Context()
 	pool := testutil.Postgres(t)
@@ -93,10 +94,12 @@ type cleanupStorage struct {
 
 func (s *cleanupStorage) AbortMultipart(_ context.Context, bucket, key, _ string) error {
 	s.calls = append(s.calls, "abort:"+bucket+"/"+key)
+
 	return s.abortErr
 }
 
 func (s *cleanupStorage) Delete(_ context.Context, bucket, key string) error {
 	s.calls = append(s.calls, "delete:"+bucket+"/"+key)
+
 	return nil
 }

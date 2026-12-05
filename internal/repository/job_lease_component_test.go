@@ -15,6 +15,7 @@ import (
 	"github.com/overmindv/media/internal/testutil"
 )
 
+//nolint:paralleltest // Миграции Parker меняют глобальное состояние Goose.
 func TestJobLeaseReclaimFencesOldWorker(t *testing.T) {
 	repo := componentRepository(t)
 	second := New(repo.pool, false)
@@ -89,6 +90,7 @@ func TestJobLeaseReclaimFencesOldWorker(t *testing.T) {
 	}
 }
 
+//nolint:paralleltest // Миграции Parker меняют глобальное состояние Goose.
 func TestFinishLeaseUsesCurrentStatementTime(t *testing.T) {
 	repo := componentRepository(t)
 	ctx := t.Context()
@@ -118,27 +120,29 @@ func TestFinishLeaseUsesCurrentStatementTime(t *testing.T) {
 	}
 }
 
+//nolint:paralleltest // Миграции Parker меняют глобальное состояние Goose.
 func TestPurgeTombstonePreventsReuse(t *testing.T) {
+	const retiredKey = "originals/retired"
 	repo := componentRepository(t)
 	first := completeFixture(t, repo)
-	publishFixture(t, repo, claimForFile(t, repo, first.ID, "scan_and_process"), first, "originals/retired")
+	publishFixture(t, repo, claimForFile(t, repo, first.ID, "scan_and_process"), first, retiredKey)
 	if err := repo.SoftDeleteFile(t.Context(), first.ID, time.Now().Add(-time.Minute)); err != nil {
 		t.Fatal(err)
 	}
 	purgeJob := claimForFile(t, repo, first.ID, "purge")
 	keys, err := repo.PreparePurge(t.Context(), purgeJob)
-	if err != nil || len(keys) != 1 || keys[0] != "originals/retired" {
+	if err != nil || len(keys) != 1 || keys[0] != retiredKey {
 		t.Fatal("expected old object as purge target", keys, err)
 	}
 	second := completeFixture(t, repo)
 	scan := claimForFile(t, repo, second.ID, "scan_and_process")
 	publishFixture(t, repo, scan, second, "originals/replacement")
-	if _, err := repo.pool.Exec(t.Context(), "UPDATE media_jobs SET lease_until=NOW()-interval '1 second' WHERE id=$1", purgeJob.ID); err != nil {
-		t.Fatal(err)
+	if _, leaseErr := repo.pool.Exec(t.Context(), "UPDATE media_jobs SET lease_until=NOW()-interval '1 second' WHERE id=$1", purgeJob.ID); leaseErr != nil {
+		t.Fatal(leaseErr)
 	}
 	replay := claimForFile(t, repo, first.ID, "purge")
 	keys, err = repo.PreparePurge(t.Context(), replay)
-	if err != nil || len(keys) != 1 || keys[0] != "originals/retired" {
+	if err != nil || len(keys) != 1 || keys[0] != retiredKey {
 		t.Error("retry must only see the retired generation", keys, err)
 	}
 	if err := repo.CompleteJob(t.Context(), purgeJob); !errors.Is(err, ErrLeaseLost) {
@@ -149,6 +153,7 @@ func TestPurgeTombstonePreventsReuse(t *testing.T) {
 	}
 }
 
+//nolint:paralleltest // Миграции Parker меняют глобальное состояние Goose.
 func TestSoftDeleteWaitsForBinding(t *testing.T) {
 	repo := componentRepository(t)
 	file := completeFixture(t, repo)
@@ -158,21 +163,21 @@ func TestSoftDeleteWaitsForBinding(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer tx.Rollback(ctx)
-	if _, err := tx.Exec(ctx, "SELECT 1 FROM files WHERE id=$1 FOR UPDATE", file.ID); err != nil {
-		t.Fatal(err)
+	defer testutil.Rollback(t, tx)
+	if _, lockErr := tx.Exec(ctx, "SELECT 1 FROM files WHERE id=$1 FOR UPDATE", file.ID); lockErr != nil {
+		t.Fatal(lockErr)
 	}
-	if _, err := tx.Exec(ctx, `INSERT INTO file_bindings(id,file_id,service_name,entity_type,entity_id)
-        VALUES($1,$2,'users','user_avatar',$3)`, uuid.NewString(), file.ID, file.OwnerUserID); err != nil {
-		t.Fatal(err)
+	if _, bindErr := tx.Exec(ctx, `INSERT INTO file_bindings(id,file_id,service_name,entity_type,entity_id)
+        VALUES($1,$2,'users','user_avatar',$3)`, uuid.NewString(), file.ID, file.OwnerUserID); bindErr != nil {
+		t.Fatal(bindErr)
 	}
 	blocked, cancel := context.WithTimeout(ctx, 150*time.Millisecond)
 	defer cancel()
-	if err := repo.SoftDeleteFile(blocked, file.ID, time.Now()); !errors.Is(err, context.DeadlineExceeded) {
-		t.Error("deletion did not wait for the binding transaction", err)
+	if deleteErr := repo.SoftDeleteFile(blocked, file.ID, time.Now()); !errors.Is(deleteErr, context.DeadlineExceeded) {
+		t.Error("deletion did not wait for the binding transaction", deleteErr)
 	}
-	if err := tx.Commit(ctx); err != nil {
-		t.Fatal(err)
+	if commitErr := tx.Commit(ctx); commitErr != nil {
+		t.Fatal(commitErr)
 	}
 	err = repo.SoftDeleteFile(ctx, file.ID, time.Now())
 	var appErr *apperror.Error
@@ -193,6 +198,7 @@ func completeFixture(t *testing.T, repo *Postgres) domain.File {
 	if err != nil {
 		t.Fatal(err)
 	}
+
 	return ready
 }
 
@@ -202,6 +208,7 @@ func claimForFile(t *testing.T, repo *Postgres, fileID, kind string) domain.Job 
 	if err != nil || !found || job.FileID != fileID || job.Kind != kind {
 		t.Fatal("unexpected claimed job", job.ID, job.Kind, found, err)
 	}
+
 	return job
 }
 
