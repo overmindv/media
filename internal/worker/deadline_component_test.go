@@ -141,7 +141,7 @@ func TestWorkerDeadlineAfterCommitDoesNotRetry(t *testing.T) {
 		return nil
 	}
 	processor := deadlineProcessor(repo, objects, NewClamAV(scanReply(t, cleanPDF, "stream: OK\x00"), 2*time.Second))
-	if err := processor.runOne(t.Context()); err != nil {
+	if _, err := processor.runOne(t.Context()); err != nil {
 		t.Errorf("committed job was retried after cleanup timeout: %v", err)
 	}
 	checkScanState(t, repo, file.ID, domain.StatusReady, "")
@@ -163,7 +163,7 @@ func TestWorkerDeadlineClosesSlowRead(t *testing.T) {
 	objects.getBody = func() io.ReadCloser { return body }
 	processor := deadlineProcessor(repo, objects, nil)
 	processor.config.AllowUnscannedLocal = true
-	if err := processor.runOne(t.Context()); !errors.Is(err, context.DeadlineExceeded) {
+	if _, err := processor.runOne(t.Context()); !errors.Is(err, context.DeadlineExceeded) {
 		t.Errorf("slow read did not return deadline: %v", err)
 	}
 	checkScanState(t, repo, file.ID, domain.StatusQuarantined, "")
@@ -189,7 +189,7 @@ func TestWorkerShutdownCancelsUpload(t *testing.T) {
 		return ctx.Err()
 	}
 	processor := deadlineProcessor(repo, objects, NewClamAV(scanReply(t, cleanPDF, "stream: OK\x00"), 2*time.Second))
-	if err := processor.runOne(ctx); !errors.Is(err, context.Canceled) {
+	if _, err := processor.runOne(ctx); !errors.Is(err, context.Canceled) {
 		t.Errorf("shutdown did not cancel upload: %v", err)
 	}
 	checkPendingDeadline(t, pool, file.ID, "scan_and_process")
@@ -219,7 +219,7 @@ func TestWorkerDeadlineCannotRetryNewLease(t *testing.T) {
 		return ctx.Err()
 	}
 	processor := deadlineProcessor(repo, objects, NewClamAV(scanReply(t, cleanPDF, "stream: OK\x00"), 2*time.Second))
-	if err := processor.runOne(t.Context()); !errors.Is(err, repository.ErrLeaseLost) {
+	if _, err := processor.runOne(t.Context()); !errors.Is(err, repository.ErrLeaseLost) {
 		t.Errorf("old worker did not report lost lease: %v", err)
 	}
 	var token, status string
@@ -242,7 +242,7 @@ func TestWorkerDeadlinePurgeAndUploadCleanup(t *testing.T) {
 				file := queuePDF(t, repo, objects.data, cleanPDF)
 				id = file.ID
 				processor.scanner = NewClamAV(scanReply(t, cleanPDF, "stream: OK\x00"), 2*time.Second)
-				if err := processor.runOne(t.Context()); err != nil {
+				if _, err := processor.runOne(t.Context()); err != nil {
 					t.Error(err)
 
 					return
@@ -272,7 +272,7 @@ func TestWorkerDeadlinePurgeAndUploadCleanup(t *testing.T) {
 
 				return ctx.Err()
 			}
-			if err := processor.runOne(t.Context()); !errors.Is(err, context.DeadlineExceeded) {
+			if _, err := processor.runOne(t.Context()); !errors.Is(err, context.DeadlineExceeded) {
 				t.Errorf("%s did not observe job deadline: %v", kind, err)
 			}
 			checkPendingDeadline(t, pool, id, kind)
@@ -415,7 +415,7 @@ func TestWorkerDeadlineAllowsLargeArchive(t *testing.T) {
 	objects := &archiveStore{size: size}
 	scanner := NewClamAV(deadlineScanServer(t, 1), 30*time.Second)
 	processor := NewProcessor(repo, objects, scanner, cfg, slog.New(slog.NewTextHandler(io.Discard, nil)))
-	if err := processor.runOne(t.Context()); err != nil {
+	if _, err := processor.runOne(t.Context()); err != nil {
 		t.Error(err)
 	}
 	if objects.written != size {

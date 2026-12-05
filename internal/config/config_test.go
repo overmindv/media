@@ -42,6 +42,50 @@ func TestWorkerJobTimeout(t *testing.T) {
 	}
 }
 
+func TestWorkerBatchPolicy(t *testing.T) {
+	t.Setenv("MEDIA_INTERNAL_TOKEN", "test-token")
+	for _, key := range []string{"MEDIA_WORKER_BATCH_MAX_JOBS", "MEDIA_WORKER_BATCH_MAX_TIME"} {
+		t.Setenv(key, "")
+		if err := os.Unsetenv(key); err != nil {
+			t.Error(err)
+
+			return
+		}
+	}
+	for _, tc := range []struct {
+		name  string
+		value string
+		valid bool
+	}{
+		{"MEDIA_WORKER_BATCH_MAX_JOBS", "1", true},
+		{"MEDIA_WORKER_BATCH_MAX_JOBS", "64", true},
+		{"MEDIA_WORKER_BATCH_MAX_JOBS", "0", false},
+		{"MEDIA_WORKER_BATCH_MAX_JOBS", "65", false},
+		{"MEDIA_WORKER_BATCH_MAX_JOBS", "-1", false},
+		{"MEDIA_WORKER_BATCH_MAX_JOBS", "many", false},
+		{"MEDIA_WORKER_BATCH_MAX_JOBS", "", false},
+		{"MEDIA_WORKER_BATCH_MAX_TIME", "10ms", true},
+		{"MEDIA_WORKER_BATCH_MAX_TIME", "5s", true},
+		{"MEDIA_WORKER_BATCH_MAX_TIME", "0", false},
+		{"MEDIA_WORKER_BATCH_MAX_TIME", "-1s", false},
+		{"MEDIA_WORKER_BATCH_MAX_TIME", "6s", false},
+		{"MEDIA_WORKER_BATCH_MAX_TIME", "soon", false},
+		{"MEDIA_WORKER_BATCH_MAX_TIME", "", false},
+	} {
+		t.Run(tc.name+"="+tc.value, func(t *testing.T) {
+			t.Setenv(tc.name, tc.value)
+			_, err := Load()
+			if (err == nil) != tc.valid {
+				t.Errorf("batch policy value=%s, valid=%t, %v", tc.value, tc.valid, err)
+			}
+		})
+	}
+	cfg, err := Load()
+	if err != nil || cfg.WorkerBatchMaxJobs != DefaultWorkerBatchMaxJobs || cfg.WorkerBatchMaxTime != DefaultWorkerBatchMaxTime {
+		t.Errorf("batch defaults changed: %v", err)
+	}
+}
+
 func TestLocalScanBypass(t *testing.T) {
 	t.Setenv("MEDIA_INTERNAL_TOKEN", "test-token")
 	for _, tc := range []struct {

@@ -25,7 +25,7 @@ func BenchmarkWorkerProcessLocal(b *testing.B) {
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		queuePDF(b, repo, objects.data, data)
-		if err := processor.runOne(b.Context()); err != nil {
+		if _, err := processor.runOne(b.Context()); err != nil {
 			b.Error(err)
 
 			return

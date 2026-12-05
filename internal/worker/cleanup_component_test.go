@@ -43,7 +43,7 @@ func TestWorkerRetriesMultipartCleanup(t *testing.T) {
 	cfg := config.Config{S3: config.S3{QuarantineBucket: "quarantine", MediaBucket: "media"},
 		EnableUploadCleanup: true, DeleteRetention: 7 * 24 * time.Hour, UploadTTL: 15 * time.Minute}
 	processor := NewProcessor(repo, objects, nil, cfg, slog.New(slog.NewTextHandler(io.Discard, nil)))
-	if err := processor.runOne(ctx); !errors.Is(err, unavailable) {
+	if _, err := processor.runOne(ctx); !errors.Is(err, unavailable) {
 		t.Fatal("expected a retryable abort failure", err)
 	}
 	checkScanState(t, repo, id, domain.StatusRejected, apperror.UploadExpired)
@@ -55,7 +55,7 @@ func TestWorkerRetriesMultipartCleanup(t *testing.T) {
 		t.Fatal("cleanup did not remain pending", err)
 	}
 	objects.abortErr = nil
-	if err := processor.runOne(ctx); err != nil {
+	if _, err := processor.runOne(ctx); err != nil {
 		t.Fatal(err)
 	}
 	want := []string{"abort:quarantine/" + session.ObjectKey, "abort:quarantine/" + session.ObjectKey, "delete:quarantine/" + session.ObjectKey}
