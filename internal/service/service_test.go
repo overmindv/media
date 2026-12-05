@@ -76,6 +76,9 @@ func (f *fakeRepository) CompleteUpload(ctx context.Context, _ string, verify fu
 func (f *fakeRepository) ListFiles(context.Context, string, string, int, int) (domain.FileList, error) {
 	return domain.FileList{Items: []domain.File{f.file}}, nil
 }
+func (f *fakeRepository) ListFilesPage(context.Context, string, string, int, *domain.FilePosition) ([]domain.File, error) {
+	return []domain.File{f.file}, nil
+}
 func (f *fakeRepository) SoftDeleteFile(context.Context, string, time.Time) error { return nil }
 func (f *fakeRepository) ResolvePublicFiles(context.Context, []string, []string) ([]domain.PublicFile, error) {
 	return f.public, nil
