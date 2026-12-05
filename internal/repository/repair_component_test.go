@@ -21,6 +21,7 @@ func repairLedger(t *testing.T, repo *Postgres, now time.Time) {
 	}
 }
 
+//nolint:paralleltest // Миграции Parker меняют глобальное состояние Goose.
 func TestRepairWaitsAndRepeatsKnownResult(t *testing.T) {
 	repo := componentRepository(t)
 	now := time.Now().UTC()
@@ -29,9 +30,9 @@ func TestRepairWaitsAndRepeatsKnownResult(t *testing.T) {
 	if err := repo.ObserveRepair(t.Context(), "media", "originals/orphan", repair.Orphan, snapshot, old); err != nil {
 		t.Fatal(err)
 	}
-	ids, err := repo.PendingRepairs(t.Context(), "media", "originals/", now, time.Hour, 7*24*time.Hour, 20)
-	if err != nil || len(ids) != 1 {
-		t.Fatal("pending repair missing", err)
+	ids, pendingErr := repo.PendingRepairs(t.Context(), "media", "originals/", now, time.Hour, 7*24*time.Hour, 20)
+	if pendingErr != nil || len(ids) != 1 {
+		t.Fatal("pending repair missing", pendingErr)
 	}
 	if _, err := repo.PrepareRepair(t.Context(), ids[0], snapshot, now, time.Hour, 7*24*time.Hour); !errors.Is(err, repair.ErrUnsafe) {
 		t.Fatal("repair ran without a fresh deletion ledger")
@@ -43,7 +44,11 @@ func TestRepairWaitsAndRepeatsKnownResult(t *testing.T) {
 	}
 	calls := 0
 	for range 2 {
-		if err := repo.CompleteRepair(t.Context(), ids[0], now, func(repair.Finding) error { calls++; return nil }); err != nil {
+		if err := repo.CompleteRepair(t.Context(), ids[0], now, func(repair.Finding) error {
+			calls++
+
+			return nil
+		}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -62,6 +67,7 @@ func TestRepairWaitsAndRepeatsKnownResult(t *testing.T) {
 	}
 }
 
+//nolint:paralleltest // Миграции Parker меняют глобальное состояние Goose.
 func TestDeletedOwnerCannotRestoreOrUploadFiles(t *testing.T) {
 	repo := componentRepository(t)
 	file, session := uploadFixture()
@@ -104,6 +110,7 @@ func TestDeletedOwnerCannotRestoreOrUploadFiles(t *testing.T) {
 	}
 }
 
+//nolint:paralleltest // Миграции Parker меняют глобальное состояние Goose.
 func TestRepairLedgerPageRollsBackOnIdentityConflict(t *testing.T) {
 	repo := componentRepository(t)
 	now := time.Now().UTC()
@@ -129,6 +136,7 @@ func TestRepairLedgerPageRollsBackOnIdentityConflict(t *testing.T) {
 	}
 }
 
+//nolint:paralleltest // Миграции Parker меняют глобальное состояние Goose.
 func TestRestoredCheckpointIsNotEnoughToOpenPrivateReads(t *testing.T) {
 	base := componentRepository(t)
 	file := completeFixture(t, base)
@@ -153,6 +161,7 @@ func TestRestoredCheckpointIsNotEnoughToOpenPrivateReads(t *testing.T) {
 	}
 }
 
+//nolint:paralleltest // Миграции Parker меняют глобальное состояние Goose.
 func TestDeletionPagesFromConcurrentReplicasDoNotMoveBackwards(t *testing.T) {
 	repo := componentRepository(t)
 	now := time.Now().UTC().Truncate(time.Microsecond)
@@ -195,6 +204,7 @@ func TestDeletionPagesFromConcurrentReplicasDoNotMoveBackwards(t *testing.T) {
 	}
 }
 
+//nolint:paralleltest // Миграции Parker меняют глобальное состояние Goose.
 func TestRepairRetentionBoundaryAndLateReference(t *testing.T) {
 	repo := componentRepository(t)
 	now := time.Now().UTC().Truncate(time.Microsecond)

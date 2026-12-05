@@ -4,10 +4,13 @@ package testutil
 
 import (
 	"context"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -23,7 +26,18 @@ func UploadQuota() domain.UploadQuota {
 
 func Postgres(t testing.TB) *pgxpool.Pool {
 	t.Helper()
+
 	return PostgresWithSeed(t, "", nil)
+}
+
+// Rollback проверяет завершение тестовой транзакции, включая путь после Commit.
+func Rollback(t testing.TB, tx pgx.Tx) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if err := tx.Rollback(ctx); err != nil && !errors.Is(err, pgx.ErrTxClosed) {
+		t.Error("rollback test transaction:", err)
+	}
 }
 
 func PostgresWithSeed(t testing.TB, migration string, seed func(*pgxpool.Pool)) *pgxpool.Pool {
@@ -40,12 +54,12 @@ func PostgresWithSeed(t testing.TB, migration string, seed func(*pgxpool.Pool)) 
 	t.Cleanup(admin.Close)
 	schema := "media_test_" + strings.ReplaceAll(uuid.NewString(), "-", "")
 	quoted := pgx.Identifier{schema}.Sanitize()
-	if _, err := admin.Exec(ctx, "CREATE SCHEMA "+quoted); err != nil {
-		t.Fatal(err)
+	if _, createErr := admin.Exec(ctx, "CREATE SCHEMA "+quoted); createErr != nil {
+		t.Fatal(createErr)
 	}
 	t.Cleanup(func() {
-		if _, err := admin.Exec(ctx, "DROP SCHEMA "+quoted+" CASCADE"); err != nil {
-			t.Errorf("clean up test schema: %v", err)
+		if _, dropErr := admin.Exec(ctx, "DROP SCHEMA "+quoted+" CASCADE"); dropErr != nil {
+			t.Errorf("clean up test schema: %v", dropErr)
 		}
 	})
 	config, err := pgxpool.ParseConfig(dsn)
@@ -63,30 +77,41 @@ func PostgresWithSeed(t testing.TB, migration string, seed func(*pgxpool.Pool)) 
 	dir := filepath.Join("..", "..", "migrations")
 	if seed != nil {
 		before := t.TempDir()
-		entries, err := os.ReadDir(dir)
-		if err != nil {
-			t.Fatal(err)
+		source, openErr := os.OpenRoot(dir)
+		if openErr != nil {
+			t.Fatal(openErr)
+		}
+		defer func() { _ = source.Close() }()
+		destination, openErr := os.OpenRoot(before)
+		if openErr != nil {
+			t.Fatal(openErr)
+		}
+		defer func() { _ = destination.Close() }()
+		entries, listErr := fs.ReadDir(source.FS(), ".")
+		if listErr != nil {
+			t.Fatal(listErr)
 		}
 		for _, entry := range entries {
 			name := entry.Name()
 			if entry.IsDir() || filepath.Ext(name) != ".sql" || name >= migration {
 				continue
 			}
-			data, err := os.ReadFile(filepath.Join(dir, name))
-			if err != nil {
-				t.Fatal(err)
+			data, readErr := source.ReadFile(name)
+			if readErr != nil {
+				t.Fatal(readErr)
 			}
-			if err := os.WriteFile(filepath.Join(before, name), data, 0600); err != nil {
-				t.Fatal(err)
+			if writeErr := destination.WriteFile(name, data, 0600); writeErr != nil {
+				t.Fatal(writeErr)
 			}
 		}
-		if err := parker.RunMigrate(before, migrationDSN, "up"); err != nil {
-			t.Fatal(err)
+		if migrateErr := parker.RunMigrate(before, migrationDSN, "up"); migrateErr != nil {
+			t.Fatal(migrateErr)
 		}
 		seed(pool)
 	}
-	if err := parker.RunMigrate(dir, migrationDSN, "up"); err != nil {
-		t.Fatal(err)
+	if migrateErr := parker.RunMigrate(dir, migrationDSN, "up"); migrateErr != nil {
+		t.Fatal(migrateErr)
 	}
+
 	return pool
 }

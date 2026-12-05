@@ -11,6 +11,7 @@ import (
 	"github.com/overmindv/media/internal/testutil"
 )
 
+//nolint:paralleltest // Миграции Parker меняют глобальное состояние Goose.
 func TestInventoryPagesForVariantsAndUploadBuckets(t *testing.T) {
 	repo := componentRepository(t)
 	ctx := t.Context()
@@ -20,7 +21,7 @@ func TestInventoryPagesForVariantsAndUploadBuckets(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := repo.CompleteUpload(ctx, file.ID, func(context.Context, domain.UploadSession) (string, error) {
-		return "image/png", nil
+		return componentImageMIME, nil
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -28,7 +29,7 @@ func TestInventoryPagesForVariantsAndUploadBuckets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer tx.Rollback(ctx)
+	defer testutil.Rollback(t, tx)
 	variants, err := InventoryPages(tx, "media", domain.PublicVariantPrefix)
 	if err != nil {
 		t.Fatal(err)

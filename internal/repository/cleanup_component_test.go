@@ -16,6 +16,7 @@ import (
 	"github.com/overmindv/media/internal/testutil"
 )
 
+//nolint:paralleltest // Миграции Parker меняют глобальное состояние Goose.
 func TestUploadCompletionSerializesWithCleanup(t *testing.T) {
 	repo := componentRepository(t)
 	file, session := uploadFixture()
@@ -35,7 +36,7 @@ func TestUploadCompletionSerializesWithCleanup(t *testing.T) {
 		case <-ctx.Done():
 			return "", ctx.Err()
 		case <-release:
-			return "image/png", nil
+			return componentImageMIME, nil
 		}
 	}
 	for range 2 {
@@ -72,6 +73,7 @@ func TestUploadCompletionSerializesWithCleanup(t *testing.T) {
 	}
 }
 
+//nolint:paralleltest // Миграции Parker меняют глобальное состояние Goose.
 func TestExpiredMultipartQueuesOnlyOneCleanup(t *testing.T) {
 	repo := componentRepository(t)
 	file, session := uploadFixture()
@@ -98,6 +100,7 @@ func TestExpiredMultipartQueuesOnlyOneCleanup(t *testing.T) {
 	}
 	_, err = repo.CompleteUpload(t.Context(), file.ID, func(context.Context, domain.UploadSession) (string, error) {
 		t.Error("expired upload reached storage")
+
 		return "", nil
 	})
 	var appErr *apperror.Error
@@ -112,6 +115,7 @@ func TestExpiredMultipartQueuesOnlyOneCleanup(t *testing.T) {
 	}
 }
 
+//nolint:paralleltest // Миграции Parker меняют глобальное состояние Goose.
 func TestCleanupDoesNotTouchAdoptedKeysOrLiveLeases(t *testing.T) {
 	repo := componentRepository(t)
 	ctx := t.Context()
@@ -157,6 +161,7 @@ func TestCleanupDoesNotTouchAdoptedKeysOrLiveLeases(t *testing.T) {
 	}
 }
 
+//nolint:paralleltest // Миграции Parker меняют глобальное состояние Goose.
 func TestRejectedOriginalBecomesEligibleAfterUploadCleanup(t *testing.T) {
 	repo := componentRepository(t)
 	ctx := t.Context()
@@ -169,9 +174,9 @@ func TestRejectedOriginalBecomesEligibleAfterUploadCleanup(t *testing.T) {
 	if err := repo.TrackObject(ctx, job, key); err != nil {
 		t.Fatal(err)
 	}
-	blob, _, err := repo.LinkCleanBlob(ctx, job, file, file.DeclaredContentType, key, true)
-	if err != nil {
-		t.Fatal(err)
+	blob, _, linkErr := repo.LinkCleanBlob(ctx, job, file, file.DeclaredContentType, key, true)
+	if linkErr != nil {
+		t.Fatal(linkErr)
 	}
 	if err := repo.RejectFile(ctx, job, apperror.UnsupportedMediaType); err != nil {
 		t.Fatal(err)

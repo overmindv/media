@@ -47,12 +47,12 @@ func TestReportRestoredDatabaseAgainstOldBucket(t *testing.T) {
         SELECT 'originals/staged',id,gen_random_uuid() FROM scan`); err != nil {
 		t.Fatal(err)
 	}
-	seed, err := storage.NewS3(ctx, config.S3{
+	seed, storageErr := storage.NewS3(ctx, config.S3{
 		Endpoint: endpoint, PublicEndpoint: endpoint, Region: "us-east-1", PathStyle: true,
 		AccessKey: os.Getenv("DELIVERY_TEST_S3_ACCESS_KEY"), SecretKey: os.Getenv("DELIVERY_TEST_S3_SECRET_KEY"),
 	})
-	if err != nil {
-		t.Fatal(err)
+	if storageErr != nil {
+		t.Fatal(storageErr)
 	}
 	preview := domain.PublicVariantPrefix + "restored/w128.webp"
 	keys := []string{"originals/alive", "originals/orphan +%25", "originals/restored", "originals/staged", preview}
@@ -61,8 +61,8 @@ func TestReportRestoredDatabaseAgainstOldBucket(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	dsn, err := url.Parse(os.Getenv("COMPONENT_TEST_DSN"))
-	if err != nil {
+	dsn, parseErr := url.Parse(os.Getenv("COMPONENT_TEST_DSN"))
+	if parseErr != nil {
 		t.Fatal("invalid fixture database URL")
 	}
 	args := dsn.Query()

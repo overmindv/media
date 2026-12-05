@@ -10,6 +10,7 @@ import (
 	"github.com/overmindv/media/internal/testutil"
 )
 
+//nolint:paralleltest // Миграции Parker меняют глобальное состояние Goose.
 func TestResolvePublicPreviews(t *testing.T) {
 	repo := New(testutil.Postgres(t), false)
 	ids := seedPreviews(t, repo, 4)
@@ -99,5 +100,6 @@ func seedPreviews(t testing.TB, repo *Postgres, count int) []string {
 	if err != nil {
 		t.Fatal(err)
 	}
+
 	return ids
 }

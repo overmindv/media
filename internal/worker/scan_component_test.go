@@ -42,15 +42,19 @@ func BenchmarkScanSnapshot(b *testing.B) {
 			name = "read_snapshot_again"
 		}
 		b.Run(name, func(b *testing.B) {
-			path := filepath.Join(b.TempDir(), "snapshot")
+			root, openErr := os.OpenRoot(b.TempDir())
+			if openErr != nil {
+				b.Fatal(openErr)
+			}
+			defer func() { _ = root.Close() }()
 			b.SetBytes(int64(len(data)))
 			b.ReportAllocs()
 			for b.Loop() {
-				snapshot, err := os.Create(path)
+				snapshot, err := root.Create("snapshot")
 				if err != nil {
 					b.Fatal(err)
 				}
-				var input io.Reader = io.TeeReader(bytes.NewReader(data), io.MultiWriter(snapshot, sha256.New()))
+				input := io.TeeReader(bytes.NewReader(data), io.MultiWriter(snapshot, sha256.New()))
 				if staged {
 					if _, err := io.Copy(io.Discard, input); err != nil {
 						_ = snapshot.Close()
@@ -74,6 +78,7 @@ func BenchmarkScanSnapshot(b *testing.B) {
 const cleanPDF = "%PDF-1.4\nclean scan fixture\n"
 const markedPDF = "%PDF-1.4\nOvermind-fixture-marker-v1\n"
 
+//nolint:paralleltest // Миграции Parker меняют глобальное состояние Goose.
 func TestPublicationRequiresScan(t *testing.T) {
 	ctx := context.Background()
 	pool := testutil.Postgres(t)
@@ -97,9 +102,9 @@ func TestPublicationRequiresScan(t *testing.T) {
 		t.Error("strict mode exposed a local blob")
 	}
 	localFiles := service.New(localRepo, objects, localCfg)
-	localURL, err := localFiles.DownloadURL(ctx, legacy.ID, "", domain.Actor{UserID: legacy.OwnerUserID})
-	if err != nil || !strings.HasPrefix(localURL.URL, "https://signed.invalid/originals/local/") {
-		t.Errorf("want a signed local URL, got %v, err = %v", localURL, err)
+	localURL, urlErr := localFiles.DownloadURL(ctx, legacy.ID, "", domain.Actor{UserID: legacy.OwnerUserID})
+	if urlErr != nil || !strings.HasPrefix(localURL.URL, "https://signed.invalid/originals/local/") {
+		t.Errorf("want a signed local URL, got %v, err = %v", localURL, urlErr)
 	}
 
 	clean := queuePDF(t, repo, objects.data, cleanPDF)
@@ -164,6 +169,7 @@ func TestPublicationRequiresScan(t *testing.T) {
 
 func scanReply(t *testing.T, payload, response string) string {
 	t.Helper()
+
 	return serveScan(t, func(conn net.Conn) error {
 		var data strings.Builder
 		if err := readScan(conn, &data); err != nil {
@@ -173,10 +179,12 @@ func scanReply(t *testing.T, payload, response string) string {
 			return errors.New("wrong scan payload")
 		}
 		_, err := io.WriteString(conn, response)
+
 		return err
 	})
 }
 
+//nolint:paralleltest // Миграции Parker меняют глобальное состояние Goose.
 func TestRendererUnavailableNeverPublishes(t *testing.T) {
 	pool := testutil.Postgres(t)
 	repo := repository.New(pool, false)
@@ -206,6 +214,7 @@ func TestRendererUnavailableNeverPublishes(t *testing.T) {
 
 func queuePDF(t testing.TB, repo *repository.Postgres, objects map[string]string, data string) domain.File {
 	t.Helper()
+
 	return queueFixture(t, repo, objects, data, "application/pdf", domain.PurposeAttachment, domain.VisibilityPrivate)
 }
 
@@ -233,6 +242,7 @@ func queueFixture(t testing.TB, repo *repository.Postgres, objects map[string]st
 	}); err != nil {
 		t.Fatal(err)
 	}
+
 	return file
 }
 
@@ -255,6 +265,7 @@ func (s scanStore) Get(_ context.Context, bucket, key string) (io.ReadCloser, er
 		return nil, errors.New("fixture not found")
 	}
 	s.data[bucket+"/"+key] = "other harmless bytes"
+
 	return io.NopCloser(strings.NewReader(data)), nil
 }
 
@@ -267,11 +278,13 @@ func (s scanStore) Put(_ context.Context, bucket, key, _ string, data io.Reader,
 		return errors.New("unexpected snapshot length")
 	}
 	s.data[bucket+"/"+key] = string(body)
+
 	return nil
 }
 
 func (s scanStore) Delete(_ context.Context, bucket, key string) error {
 	delete(s.data, bucket+"/"+key)
+
 	return nil
 }
 
@@ -279,5 +292,6 @@ func (s scanStore) PresignGet(_ context.Context, bucket, key string, _ time.Dura
 	if _, ok := s.data[bucket+"/"+key]; !ok {
 		return "", errors.New("fixture not found")
 	}
+
 	return "https://signed.invalid/" + key, nil
 }

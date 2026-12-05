@@ -18,7 +18,10 @@ import (
 	"github.com/overmindv/media/internal/service"
 )
 
+const multipartFixture = "fixture"
+
 func TestMinIOMultipartRecovery(t *testing.T) {
+	t.Parallel()
 	endpoint := os.Getenv("DELIVERY_TEST_S3_URL")
 	if endpoint == "" {
 		t.Skip("dedicated MinIO is required")
@@ -40,11 +43,12 @@ func TestMinIOMultipartRecovery(t *testing.T) {
 		}
 		part, err := s.client.UploadPart(ctx, &s3.UploadPartInput{
 			Bucket: aws.String(bucket), Key: aws.String(key), UploadId: aws.String(id),
-			PartNumber: aws.Int32(1), Body: strings.NewReader("fixture"),
+			PartNumber: aws.Int32(1), Body: strings.NewReader(multipartFixture),
 		})
 		if err != nil {
 			t.Fatal(err)
 		}
+
 		return key, id, []domain.CompletedPart{{PartNumber: 1, ETag: aws.ToString(part.ETag)}}
 	}
 	key, id, parts := start()
@@ -72,6 +76,7 @@ func TestMinIOMultipartRecovery(t *testing.T) {
 }
 
 func TestMinIOQuotaSignedPart(t *testing.T) {
+	t.Parallel()
 	endpoint := os.Getenv("DELIVERY_TEST_S3_URL")
 	if endpoint == "" {
 		t.Skip("dedicated MinIO is required")
@@ -95,7 +100,7 @@ func TestMinIOQuotaSignedPart(t *testing.T) {
 		t.Fatal(err)
 	}
 	client := &http.Client{Timeout: 5 * time.Second}
-	for _, data := range []string{"too many bytes", "fixture"} {
+	for _, data := range []string{"too many bytes", multipartFixture} {
 		req, err := http.NewRequestWithContext(ctx, http.MethodPut, url, strings.NewReader(data))
 		if err != nil {
 			t.Fatal("build test request")
@@ -105,10 +110,10 @@ func TestMinIOQuotaSignedPart(t *testing.T) {
 			t.Fatal("send test upload")
 		}
 		_ = res.Body.Close()
-		if data == "fixture" && res.StatusCode != http.StatusOK {
+		if data == multipartFixture && res.StatusCode != http.StatusOK {
 			t.Error("presigned exact-length part rejected", res.StatusCode)
 		}
-		if data != "fixture" && res.StatusCode < 400 {
+		if data != multipartFixture && res.StatusCode < 400 {
 			t.Error("presigned part accepted a different length", res.StatusCode)
 		}
 	}

@@ -19,6 +19,7 @@ import (
 	"github.com/overmindv/media/internal/service"
 )
 
+//nolint:paralleltest // Миграции Parker меняют глобальное состояние Goose.
 func TestAvatarVersionOrder(t *testing.T) {
 	ctx := context.Background()
 	repo := componentRepository(t)
@@ -48,6 +49,7 @@ func TestAvatarVersionOrder(t *testing.T) {
 		if file == "" {
 			return fmt.Sprintf(`{"version":%d,"file_id":null}`, v)
 		}
+
 		return fmt.Sprintf(`{"version":%d,"file_id":%q}`, v, file)
 	}
 	send(path, "gateway-test", body(1, files[0]), 403)

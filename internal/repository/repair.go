@@ -16,6 +16,11 @@ import (
 var repairFindings = table.MediaRepairFindings.FromSchema("")
 var repairAudit = table.MediaRepairAudit.FromSchema("")
 
+const (
+	repairResultUsed    = "used"
+	repairResultRetired = "retired"
+)
+
 func guardObjectKey(ctx context.Context, tx pgx.Tx, key string) error {
 	if err := scopedLock(ctx, tx, "media/object/"+key); err != nil {
 		return err
@@ -223,7 +228,7 @@ func (r *Postgres) PrepareRepair(ctx context.Context, id string, snapshot repair
 			return err
 		}
 		if metadata.Used && finding.Kind != repair.Missing {
-			result = "used"
+			result = repairResultUsed
 
 			return resultRepair(ctx, tx, finding, result, true, now)
 		}
@@ -278,11 +283,11 @@ func (r *Postgres) PrepareRepair(ctx context.Context, id string, snapshot repair
 			if _, err := exec(ctx, tx, repairFindings.UPDATE(repairFindings.Retired).SET(true).WHERE(repairFindings.ID.EQ(uuidParam(id)))); err != nil {
 				return err
 			}
-			if err := resultRepair(ctx, tx, finding, "retired", false, now); err != nil {
+			if err := resultRepair(ctx, tx, finding, repairResultRetired, false, now); err != nil {
 				return err
 			}
 		}
-		result = "retired"
+		result = repairResultRetired
 
 		return nil
 	})

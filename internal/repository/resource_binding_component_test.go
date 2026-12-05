@@ -37,9 +37,11 @@ func bindingFile(t *testing.T, ctx context.Context, repo *Postgres, owner string
 	if err != nil {
 		t.Fatal(err)
 	}
+
 	return file
 }
 
+//nolint:paralleltest // Миграции Parker меняют глобальное состояние Goose.
 func TestResourceBindingsHTTP(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
@@ -141,6 +143,7 @@ func TestResourceBindingsHTTP(t *testing.T) {
 	}
 }
 
+//nolint:paralleltest // Миграции Parker меняют глобальное состояние Goose.
 func TestResourceBindingAndDeleteRace(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
@@ -178,9 +181,11 @@ func errorCode(err error) string {
 	if errors.As(err, &e) {
 		return e.Code
 	}
+
 	return ""
 }
 
+//nolint:paralleltest // Миграции Parker меняют глобальное состояние Goose.
 func TestCatalogLogoBindingRead(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
