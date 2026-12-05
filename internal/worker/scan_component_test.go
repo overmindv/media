@@ -204,12 +204,12 @@ func TestRendererUnavailableNeverPublishes(t *testing.T) {
 	}
 }
 
-func queuePDF(t *testing.T, repo *repository.Postgres, objects map[string]string, data string) domain.File {
+func queuePDF(t testing.TB, repo *repository.Postgres, objects map[string]string, data string) domain.File {
 	t.Helper()
 	return queueFixture(t, repo, objects, data, "application/pdf", domain.PurposeAttachment, domain.VisibilityPrivate)
 }
 
-func queueFixture(t *testing.T, repo *repository.Postgres, objects map[string]string, data, contentType string, purpose domain.Purpose, visibility domain.Visibility) domain.File {
+func queueFixture(t testing.TB, repo *repository.Postgres, objects map[string]string, data, contentType string, purpose domain.Purpose, visibility domain.Visibility) domain.File {
 	t.Helper()
 	ctx := context.Background()
 	now := time.Now().UTC()
