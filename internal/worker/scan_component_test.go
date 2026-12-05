@@ -87,7 +87,7 @@ func TestPublicationRequiresScan(t *testing.T) {
 
 	legacy := queuePDF(t, localRepo, objects.data, cleanPDF)
 	local := NewProcessor(localRepo, objects, nil, localCfg, logger)
-	if err := local.runOne(ctx); err != nil {
+	if _, err := local.runOne(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := localRepo.GetObjectKey(ctx, legacy.ID, "original"); err != nil {
@@ -109,8 +109,8 @@ func TestPublicationRequiresScan(t *testing.T) {
 	// A TCP endpoint that accepts the file but cannot return a verdict.
 	addr := serveScan(t, func(conn net.Conn) error { return readScan(conn, io.Discard) })
 	processor := NewProcessor(repo, objects, NewClamAV(addr, 2*time.Second), cfg, logger)
-	if err := processor.runOne(ctx); !errors.Is(err, errScanUnavailable) {
-		t.Fatal("want scanner failure:", err)
+	if _, runErr := processor.runOne(ctx); !errors.Is(runErr, errScanUnavailable) {
+		t.Fatal("want scanner failure:", runErr)
 	}
 	checkScanState(t, repo, clean.ID, domain.StatusQuarantined, "")
 	if count, err := repo.ScanBacklog(ctx); err != nil || count != 1 {
@@ -134,8 +134,8 @@ func TestPublicationRequiresScan(t *testing.T) {
 		scannerAddr = scanReply(t, cleanPDF, "stream: OK\x00")
 	}
 	processor.scanner = NewClamAV(scannerAddr, 20*time.Second)
-	if err := processor.runOne(ctx); err != nil {
-		t.Fatal(err)
+	if _, runErr := processor.runOne(ctx); runErr != nil {
+		t.Fatal(runErr)
 	}
 	checkScanState(t, repo, clean.ID, domain.StatusReady, "")
 	key, err := repo.GetObjectKey(ctx, clean.ID, "original")
@@ -150,7 +150,7 @@ func TestPublicationRequiresScan(t *testing.T) {
 	if os.Getenv("MEDIA_TEST_CLAMAV_ADDR") == "" {
 		processor.scanner = NewClamAV(scanReply(t, markedPDF, "stream: TestSignature FOUND\x00"), time.Second)
 	}
-	if err := processor.runOne(ctx); err != nil {
+	if _, err := processor.runOne(ctx); err != nil {
 		t.Fatal(err)
 	}
 	checkScanState(t, repo, infected.ID, domain.StatusRejected, apperror.FileInfected)
@@ -190,7 +190,7 @@ func TestRendererUnavailableNeverPublishes(t *testing.T) {
 	cfg := config.Config{S3: config.S3{MediaBucket: "media"}, Limits: config.Limits{MaxImagePixels: render.MaxPixels},
 		RenderSocket: filepath.Join(t.TempDir(), "offline.sock")}
 	processor := NewProcessor(repo, objects, scanner, cfg, slog.New(slog.NewTextHandler(io.Discard, nil)))
-	if err := processor.runOne(t.Context()); !errors.Is(err, render.ErrUnavailable) {
+	if _, err := processor.runOne(t.Context()); !errors.Is(err, render.ErrUnavailable) {
 		t.Fatal("want renderer outage:", err)
 	}
 	var state string
