@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/overmindv/media/internal/apperror"
@@ -260,43 +259,4 @@ func writeJSON(w http.ResponseWriter, status int, value any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(value)
-}
-
-type uploadWindow struct {
-	started time.Time
-	count   int
-}
-
-type uploadLimiter struct {
-	mutex  sync.Mutex
-	items  map[string]uploadWindow
-	limit  int
-	window time.Duration
-}
-
-func newUploadLimiter(limit int, window time.Duration) *uploadLimiter {
-	return &uploadLimiter{items: make(map[string]uploadWindow), limit: limit, window: window}
-}
-
-// Allow применяет process-local защиту от всплесков; глобальные лимиты остаются на gateway.
-func (l *uploadLimiter) Allow(key string) bool {
-	if key == "" {
-		return true
-	}
-	l.mutex.Lock()
-	defer l.mutex.Unlock()
-	now := time.Now()
-	item := l.items[key]
-	if item.started.IsZero() || now.Sub(item.started) >= l.window {
-		l.items[key] = uploadWindow{started: now, count: 1}
-
-		return true
-	}
-	if item.count >= l.limit {
-		return false
-	}
-	item.count++
-	l.items[key] = item
-
-	return true
 }
