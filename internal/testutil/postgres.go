@@ -15,10 +15,37 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/overmindv/media/internal/domain"
-	"github.com/overmindv/parker"
 )
+
+const (
+	componentSetupTimeout     = time.Minute
+	componentCleanupTimeout   = 10 * time.Second
+	componentStatementTimeout = "30s"
+	componentLockTimeout      = "2s"
+	componentAdminSearchPath  = "pg_catalog"
+)
+
+var errComponentDSN = errors.New("COMPONENT_TEST_DSN must select a dedicated database ending in _test")
+
+func componentConfig(dsn string) (*pgxpool.Config, error) {
+	if strings.TrimSpace(dsn) == "" {
+		return nil, errComponentDSN
+	}
+	config, err := pgxpool.ParseConfig(dsn)
+	if err != nil {
+		return nil, errComponentDSN
+	}
+	if config.ConnConfig.Database == "" || !strings.HasSuffix(config.ConnConfig.Database, "_test") {
+		return nil, errComponentDSN
+	}
+	config.ConnConfig.ConnectTimeout = 5 * time.Second
+	config.ConnConfig.RuntimeParams["search_path"] = componentAdminSearchPath
+	config.ConnConfig.RuntimeParams["lock_timeout"] = componentLockTimeout
+	config.ConnConfig.RuntimeParams["statement_timeout"] = componentStatementTimeout
+
+	return config, nil
+}
 
 func UploadQuota() domain.UploadQuota {
 	return domain.UploadQuota{MaxBytes: 5 << 30, MaxMultipartSessions: 4}
@@ -42,12 +69,13 @@ func Rollback(t testing.TB, tx pgx.Tx) {
 
 func PostgresWithSeed(t testing.TB, migration string, seed func(*pgxpool.Pool)) *pgxpool.Pool {
 	t.Helper()
-	dsn := os.Getenv("COMPONENT_TEST_DSN")
-	if dsn == "" {
-		t.Fatal("COMPONENT_TEST_DSN is required for component tests")
+	adminConfig, err := componentConfig(os.Getenv("COMPONENT_TEST_DSN"))
+	if err != nil {
+		t.Fatal(err)
 	}
-	ctx := context.Background()
-	admin, err := pgxpool.New(ctx, dsn)
+	ctx, cancel := context.WithTimeout(t.Context(), componentSetupTimeout)
+	defer cancel()
+	admin, err := pgxpool.NewWithConfig(ctx, adminConfig)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -58,30 +86,27 @@ func PostgresWithSeed(t testing.TB, migration string, seed func(*pgxpool.Pool)) 
 		t.Fatal(createErr)
 	}
 	t.Cleanup(func() {
-		if _, dropErr := admin.Exec(ctx, "DROP SCHEMA "+quoted+" CASCADE"); dropErr != nil {
+		cleanupCtx, cancelCleanup := context.WithTimeout(context.Background(), componentCleanupTimeout)
+		defer cancelCleanup()
+		if _, dropErr := admin.Exec(cleanupCtx, "DROP SCHEMA "+quoted+" CASCADE"); dropErr != nil {
 			t.Errorf("clean up test schema: %v", dropErr)
 		}
 	})
-	config, err := pgxpool.ParseConfig(dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	config.ConnConfig.RuntimeParams["search_path"] = schema
-	migrationDSN := stdlib.RegisterConnConfig(config.ConnConfig)
-	t.Cleanup(func() { stdlib.UnregisterConnConfig(migrationDSN) })
+	config := adminConfig.Copy()
+	config.ConnConfig.RuntimeParams["search_path"] = quoted
 	pool, err := pgxpool.NewWithConfig(ctx, config)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close)
 	dir := filepath.Join("..", "..", "migrations")
+	source, openErr := os.OpenRoot(dir)
+	if openErr != nil {
+		t.Fatal(openErr)
+	}
+	defer func() { _ = source.Close() }()
 	if seed != nil {
 		before := t.TempDir()
-		source, openErr := os.OpenRoot(dir)
-		if openErr != nil {
-			t.Fatal(openErr)
-		}
-		defer func() { _ = source.Close() }()
 		destination, openErr := os.OpenRoot(before)
 		if openErr != nil {
 			t.Fatal(openErr)
@@ -104,12 +129,12 @@ func PostgresWithSeed(t testing.TB, migration string, seed func(*pgxpool.Pool)) 
 				t.Fatal(writeErr)
 			}
 		}
-		if migrateErr := parker.RunMigrate(before, migrationDSN, "up"); migrateErr != nil {
+		if migrateErr := migrateComponent(ctx, config.ConnConfig, destination.FS()); migrateErr != nil {
 			t.Fatal(migrateErr)
 		}
 		seed(pool)
 	}
-	if migrateErr := parker.RunMigrate(dir, migrationDSN, "up"); migrateErr != nil {
+	if migrateErr := migrateComponent(ctx, config.ConnConfig, source.FS()); migrateErr != nil {
 		t.Fatal(migrateErr)
 	}
 
