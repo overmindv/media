@@ -1,6 +1,46 @@
 package config
 
-import "testing"
+import (
+	"os"
+	"testing"
+	"time"
+)
+
+func TestWorkerJobTimeout(t *testing.T) {
+	t.Setenv("MEDIA_INTERNAL_TOKEN", "test-token")
+	t.Setenv("MEDIA_WORKER_JOB_TIMEOUT", "")
+	if err := os.Unsetenv("MEDIA_WORKER_JOB_TIMEOUT"); err != nil {
+		t.Error(err)
+
+		return
+	}
+	cfg, err := Load()
+	if err != nil || cfg.WorkerJobTimeout != DefaultWorkerJobTimeout {
+		t.Errorf("default worker timeout: %v", err)
+	}
+	for _, tc := range []struct {
+		value string
+		want  time.Duration
+	}{
+		{"30m", 30 * time.Minute}, {"750ms", 750 * time.Millisecond},
+		{"", 0}, {"0", 0}, {"-1s", 0}, {"soon", 0}, {"999999999999999999h", 0},
+	} {
+		t.Run(tc.value, func(t *testing.T) {
+			t.Setenv("MEDIA_WORKER_JOB_TIMEOUT", tc.value)
+			cfg, err := Load()
+			if tc.want == 0 {
+				if err == nil {
+					t.Error("invalid worker timeout accepted")
+				}
+
+				return
+			}
+			if err != nil || cfg.WorkerJobTimeout != tc.want {
+				t.Errorf("worker timeout override: %v", err)
+			}
+		})
+	}
+}
 
 func TestLocalScanBypass(t *testing.T) {
 	t.Setenv("MEDIA_INTERNAL_TOKEN", "test-token")
