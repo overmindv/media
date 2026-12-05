@@ -339,30 +339,10 @@ func (r *Postgres) CompleteUpload(ctx context.Context, fileID string, verify fun
 
 // ListFiles возвращает страницу файлов владельца.
 func (r *Postgres) ListFiles(ctx context.Context, ownerID, status string, limit, offset int) (domain.FileList, error) {
-	if r.requireDeletionSync {
-		if err := r.deletionBarrier(); err != nil {
-			return domain.FileList{}, apperror.New(apperror.InternalError, "privacy state unavailable", http.StatusServiceUnavailable)
-		}
-	}
-	stmt := selectFile().WHERE(pg.AND(files.OwnerUserID.EQ(uuidParam(ownerID)), files.DeletedAt.IS_NULL(),
-		pg.NOT(erasedOwner(files.OwnerUserID)),
-		pg.OR(pg.Text(status).EQ(pg.Text("")), files.Status.EQ(pg.Text(status))))).
-		ORDER_BY(files.CreatedAt.DESC()).OFFSET(int64(offset)).FETCH_FIRST(pg.Int(int64(limit))).ROWS_ONLY()
-	rows, err := query(ctx, r.pool, stmt)
+	statement := fileListStatement(fileListCondition(ownerID, status), limit).OFFSET(int64(offset))
+	items, err := r.readFileList(ctx, statement)
 	if err != nil {
-		return domain.FileList{}, fmt.Errorf("получить список файлов: %w", err)
-	}
-	defer rows.Close()
-	items := make([]domain.File, 0)
-	for rows.Next() {
-		file, scanErr := scanFile(rows)
-		if scanErr != nil {
-			return domain.FileList{}, fmt.Errorf("прочитать файл списка: %w", scanErr)
-		}
-		items = append(items, file)
-	}
-	if err := rows.Err(); err != nil {
-		return domain.FileList{}, fmt.Errorf("обойти список файлов: %w", err)
+		return domain.FileList{}, err
 	}
 
 	return domain.FileList{Items: items, Limit: limit, Offset: offset}, nil
