@@ -2,7 +2,7 @@ LOCAL_BIN := $(CURDIR)/bin
 GOLANGCI_LINT := $(LOCAL_BIN)/golangci-lint
 DATABASE_URL ?= postgres://media:media@localhost:5435/media?sslmode=disable
 
-.PHONY: run build test ctest lint migrate-up migrate-down tidy
+.PHONY: run build test ctest lint lint-component migrate-up migrate-down tidy
 
 # Запуск сервиса (API + processing worker)
 run:
@@ -25,6 +25,9 @@ ctest:
 lint: $(GOLANGCI_LINT)
 	$(GOLANGCI_LINT) run
 
+lint-component: $(GOLANGCI_LINT)
+	$(GOLANGCI_LINT) run --build-tags component
+
 # Миграции через parker
 migrate-up:
 	go run ./cmd/media migrate --dir migrations --dsn "$(DATABASE_URL)" up
@@ -40,8 +43,8 @@ migrate-status:
 tidy:
 	go mod tidy
 
-$(GOLANGCI_LINT):
-	GOBIN="$(LOCAL_BIN)" go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.1.6
+$(GOLANGCI_LINT): Makefile
+	GOBIN="$(LOCAL_BIN)" go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.11.4
 
 .PHONY: jet-db jet-generate jet-check
 
