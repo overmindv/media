@@ -17,12 +17,20 @@ type mediaDeletedOwnersTable struct {
 	postgres.Table
 
 	// Columns
-	UserID       postgres.ColumnString
-	RequestID    postgres.ColumnString
-	Revision     postgres.ColumnInteger
-	DeletedAt    postgres.ColumnTimestampz
-	CursorFileID postgres.ColumnString
-	ProcessedAt  postgres.ColumnTimestampz
+	UserID            postgres.ColumnString
+	RequestID         postgres.ColumnString
+	Revision          postgres.ColumnInteger
+	DeletedAt         postgres.ColumnTimestampz
+	CursorFileID      postgres.ColumnString
+	ProcessedAt       postgres.ColumnTimestampz
+	AckTargetState    postgres.ColumnString
+	AckDeliveredState postgres.ColumnString
+	AckDeliveredAt    postgres.ColumnTimestampz
+	AckNextAttemptAt  postgres.ColumnTimestampz
+	AckAttempts       postgres.ColumnInteger
+	AckLeaseToken     postgres.ColumnString
+	AckLeaseUntil     postgres.ColumnTimestampz
+	AckLastError      postgres.ColumnString
 
 	AllColumns     postgres.ColumnList
 	MutableColumns postgres.ColumnList
@@ -64,27 +72,43 @@ func newMediaDeletedOwnersTable(schemaName, tableName, alias string) *MediaDelet
 
 func newMediaDeletedOwnersTableImpl(schemaName, tableName, alias string) mediaDeletedOwnersTable {
 	var (
-		UserIDColumn       = postgres.StringColumn("user_id")
-		RequestIDColumn    = postgres.StringColumn("request_id")
-		RevisionColumn     = postgres.IntegerColumn("revision")
-		DeletedAtColumn    = postgres.TimestampzColumn("deleted_at")
-		CursorFileIDColumn = postgres.StringColumn("cursor_file_id")
-		ProcessedAtColumn  = postgres.TimestampzColumn("processed_at")
-		allColumns         = postgres.ColumnList{UserIDColumn, RequestIDColumn, RevisionColumn, DeletedAtColumn, CursorFileIDColumn, ProcessedAtColumn}
-		mutableColumns     = postgres.ColumnList{RequestIDColumn, RevisionColumn, DeletedAtColumn, CursorFileIDColumn, ProcessedAtColumn}
-		defaultColumns     = postgres.ColumnList{CursorFileIDColumn}
+		UserIDColumn            = postgres.StringColumn("user_id")
+		RequestIDColumn         = postgres.StringColumn("request_id")
+		RevisionColumn          = postgres.IntegerColumn("revision")
+		DeletedAtColumn         = postgres.TimestampzColumn("deleted_at")
+		CursorFileIDColumn      = postgres.StringColumn("cursor_file_id")
+		ProcessedAtColumn       = postgres.TimestampzColumn("processed_at")
+		AckTargetStateColumn    = postgres.StringColumn("ack_target_state")
+		AckDeliveredStateColumn = postgres.StringColumn("ack_delivered_state")
+		AckDeliveredAtColumn    = postgres.TimestampzColumn("ack_delivered_at")
+		AckNextAttemptAtColumn  = postgres.TimestampzColumn("ack_next_attempt_at")
+		AckAttemptsColumn       = postgres.IntegerColumn("ack_attempts")
+		AckLeaseTokenColumn     = postgres.StringColumn("ack_lease_token")
+		AckLeaseUntilColumn     = postgres.TimestampzColumn("ack_lease_until")
+		AckLastErrorColumn      = postgres.StringColumn("ack_last_error")
+		allColumns              = postgres.ColumnList{UserIDColumn, RequestIDColumn, RevisionColumn, DeletedAtColumn, CursorFileIDColumn, ProcessedAtColumn, AckTargetStateColumn, AckDeliveredStateColumn, AckDeliveredAtColumn, AckNextAttemptAtColumn, AckAttemptsColumn, AckLeaseTokenColumn, AckLeaseUntilColumn, AckLastErrorColumn}
+		mutableColumns          = postgres.ColumnList{RequestIDColumn, RevisionColumn, DeletedAtColumn, CursorFileIDColumn, ProcessedAtColumn, AckTargetStateColumn, AckDeliveredStateColumn, AckDeliveredAtColumn, AckNextAttemptAtColumn, AckAttemptsColumn, AckLeaseTokenColumn, AckLeaseUntilColumn, AckLastErrorColumn}
+		defaultColumns          = postgres.ColumnList{CursorFileIDColumn, AckTargetStateColumn, AckNextAttemptAtColumn, AckAttemptsColumn, AckLastErrorColumn}
 	)
 
 	return mediaDeletedOwnersTable{
 		Table: postgres.NewTable(schemaName, tableName, alias, allColumns...),
 
 		//Columns
-		UserID:       UserIDColumn,
-		RequestID:    RequestIDColumn,
-		Revision:     RevisionColumn,
-		DeletedAt:    DeletedAtColumn,
-		CursorFileID: CursorFileIDColumn,
-		ProcessedAt:  ProcessedAtColumn,
+		UserID:            UserIDColumn,
+		RequestID:         RequestIDColumn,
+		Revision:          RevisionColumn,
+		DeletedAt:         DeletedAtColumn,
+		CursorFileID:      CursorFileIDColumn,
+		ProcessedAt:       ProcessedAtColumn,
+		AckTargetState:    AckTargetStateColumn,
+		AckDeliveredState: AckDeliveredStateColumn,
+		AckDeliveredAt:    AckDeliveredAtColumn,
+		AckNextAttemptAt:  AckNextAttemptAtColumn,
+		AckAttempts:       AckAttemptsColumn,
+		AckLeaseToken:     AckLeaseTokenColumn,
+		AckLeaseUntil:     AckLeaseUntilColumn,
+		AckLastError:      AckLastErrorColumn,
 
 		AllColumns:     allColumns,
 		MutableColumns: mutableColumns,
