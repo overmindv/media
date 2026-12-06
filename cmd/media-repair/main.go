@@ -112,14 +112,8 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("repair did not finish; inspect the audit before retry")
 	}
-	requests, err := repo.PendingOwnerAcknowledgements(ctx)
-	if err != nil {
-		return fmt.Errorf("deletion acknowledgement state unavailable")
-	}
-	for _, request := range requests {
-		if ackErr := client.Acknowledge(ctx, request, "policy_pending"); ackErr != nil {
-			return fmt.Errorf("deletion acknowledgement failed")
-		}
+	if ackErr := privacy.DeliverAcknowledgements(ctx, client, repo); ackErr != nil {
+		return fmt.Errorf("deletion acknowledgement deferred")
 	}
 
 	return json.NewEncoder(out).Encode(result)

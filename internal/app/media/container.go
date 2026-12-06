@@ -47,7 +47,7 @@ func Build(app *parker.App) error {
 		if clientErr != nil {
 			return clientErr
 		}
-		if syncErr := privacy.PollOnce(context.Background(), client, repo, cfg.DeleteRetention); syncErr != nil {
+		if syncErr := privacy.InitialSync(context.Background(), client, repo); syncErr != nil {
 			return fmt.Errorf("initial media deletion sync unavailable")
 		}
 		app.AddHealthCheck("deletion-ledger", parker.HealthCheckFunc(repo.DeletionReady))
