@@ -111,9 +111,22 @@ jobs:
           done
           docker logs media-test-clamd
           exit 1
+      - name: Checkout Users fixture
+        uses: actions/checkout@v4
+        with:
+          repository: overmindv/users
+          ref: da32a0c01ee04ac02ea46564daabd8a63ba3c7e2
+          path: .test-fixtures/users
+          persist-credentials: false
+      - name: Build Users fixture
+        run: |
+          go build -C .test-fixtures/users -mod=readonly -buildvcs=true -o "$RUNNER_TEMP/ack-users" ./cmd/users
+          printf 'PRIVACY_TEST_USERS_BINARY=%s\n' "$RUNNER_TEMP/ack-users" >> "$GITHUB_ENV"
+          printf 'PRIVACY_TEST_USERS_MIGRATIONS=%s\n' "$GITHUB_WORKSPACE/.test-fixtures/users/migrations" >> "$GITHUB_ENV"
       - name: Run component tests
         run: make ctest
         env:
+          PRIVACY_TEST_USERS_REQUIRED: "true"
           MEDIA_TEST_CLAMAV_ADDR: 127.0.0.1:3310
           REPAIR_TEST_S3_URL: http://127.0.0.1:19000
           REPAIR_TEST_S3_ACCESS_KEY: repair-fixture
