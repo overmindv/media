@@ -30,8 +30,11 @@ func (s *ledgerFixture) SaveDeletionPage(_ context.Context, after int64, page Pa
 func (*ledgerFixture) EraseOwnerBatch(context.Context, time.Time, time.Duration) (int, error) {
 	return 0, nil
 }
-func (*ledgerFixture) PendingOwnerAcknowledgements(context.Context) ([]string, error) {
+func (*ledgerFixture) ClaimOwnerAcknowledgements(context.Context) ([]Acknowledgement, error) {
 	return nil, nil
+}
+func (*ledgerFixture) FinishOwnerAcknowledgement(context.Context, Acknowledgement, bool) error {
+	return nil
 }
 func (s *ledgerFixture) InvalidateDeletionSync() { s.invalidated = true }
 

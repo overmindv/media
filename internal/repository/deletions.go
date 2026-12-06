@@ -192,13 +192,3 @@ func (r *Postgres) EraseOwnerBatch(ctx context.Context, now time.Time, retention
 
 	return processed, err
 }
-
-func (r *Postgres) PendingOwnerAcknowledgements(ctx context.Context) ([]string, error) {
-	rows, err := query(ctx, r.pool, pg.SELECT(deletedOwners.RequestID).FROM(deletedOwners).
-		WHERE(deletedOwners.ProcessedAt.IS_NOT_NULL()).ORDER_BY(deletedOwners.ProcessedAt.DESC(), deletedOwners.UserID.ASC()).LIMIT(20))
-	if err != nil {
-		return nil, err
-	}
-
-	return pgx.CollectRows(rows, pgx.RowTo[string])
-}

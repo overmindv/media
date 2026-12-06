@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/overmindv/media/internal/apperror"
@@ -120,7 +121,9 @@ func fileCursorMigrationProvider(t *testing.T, pool *pgxpool.Pool) *goose.Provid
 			t.Error(err)
 		}
 	})
-	provider, err := goose.NewProvider(goose.DialectPostgres, db, os.DirFS("../../migrations"), goose.WithDisableGlobalRegistry(true))
+	// Recovery-тест удаляет одну запись версии, сохраняя остальные миграции.
+	provider, err := goose.NewProvider(goose.DialectPostgres, db, os.DirFS("../../migrations"),
+		goose.WithDisableGlobalRegistry(true), goose.WithAllowOutofOrder(true))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -153,31 +156,51 @@ func TestFileCursorMigrationRecovery(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
 	for _, fixture := range []struct {
-		name, columns string
-		version       int64
+		name, columns, table, predicate string
+		version                         int64
+		serverTimeout                   bool
 	}{
-		{name: "idx_files_owner_created_id", columns: "owner_user_id, created_at DESC, id DESC", version: 202612060001},
-		{name: "idx_files_owner_status_cursor", columns: "owner_user_id, status, created_at DESC, id DESC", version: 202612060002},
+		{name: "idx_files_owner_created_id", columns: "owner_user_id, created_at DESC, id DESC", table: "files", predicate: "deleted_at IS NULL", version: 202612060001},
+		{name: "idx_files_owner_status_cursor", columns: "owner_user_id, status, created_at DESC, id DESC", table: "files", predicate: "deleted_at IS NULL", version: 202612060002},
+		{name: "media_deletion_ack_due", columns: "ack_next_attempt_at, user_id", table: "media_deleted_owners", version: 202612060004,
+			predicate: "processed_at IS NOT NULL AND (ack_delivered_state IS NULL OR ack_delivered_state <> ack_target_state)"},
+		{name: "media_deletion_ack_due", columns: "ack_next_attempt_at, user_id", table: "media_deleted_owners", version: 202612060004, serverTimeout: true,
+			predicate: "processed_at IS NOT NULL AND (ack_delivered_state IS NULL OR ack_delivered_state <> ack_target_state)"},
 	} {
 		// Имена и SQL ниже фиксированы тестом, search_path содержит только его схему.
 		if _, err := pool.Exec(ctx, "DROP INDEX CONCURRENTLY "+fixture.name); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := pool.Exec(ctx, "DELETE FROM goose_db_version WHERE version_id >= $1 AND version_id <= 202612060002", fixture.version); err != nil {
+		if _, err := pool.Exec(ctx, "DELETE FROM goose_db_version WHERE version_id = $1", fixture.version); err != nil {
 			t.Fatal(err)
 		}
 		writer, err := pool.Begin(ctx)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := writer.Exec(ctx, "LOCK TABLE files IN ROW EXCLUSIVE MODE"); err != nil {
+		if _, err := writer.Exec(ctx, "LOCK TABLE "+fixture.table+" IN ROW EXCLUSIVE MODE"); err != nil {
 			testutil.Rollback(t, writer)
 			t.Fatal(err)
 		}
 		buildCtx, cancelBuild := context.WithCancel(ctx)
+		builder, acquireErr := pool.Acquire(ctx)
+		if acquireErr != nil {
+			cancelBuild()
+			testutil.Rollback(t, writer)
+			t.Fatal(acquireErr)
+		}
+		t.Cleanup(builder.Release)
+		builderPID := builder.Conn().PgConn().PID()
+		if fixture.serverTimeout {
+			if _, timeoutErr := builder.Exec(ctx, "SET lock_timeout='250ms'"); timeoutErr != nil {
+				cancelBuild()
+				testutil.Rollback(t, writer)
+				t.Fatal(timeoutErr)
+			}
+		}
 		finished := make(chan error, 1)
 		go func() {
-			_, buildErr := pool.Exec(buildCtx, "CREATE INDEX CONCURRENTLY "+fixture.name+" ON files ("+fixture.columns+") WHERE deleted_at IS NULL")
+			_, buildErr := builder.Exec(buildCtx, "CREATE INDEX CONCURRENTLY "+fixture.name+" ON "+fixture.table+" ("+fixture.columns+") WHERE "+fixture.predicate)
 			finished <- buildErr
 		}()
 		invalid := false
@@ -192,14 +215,36 @@ func TestFileCursorMigrationRecovery(t *testing.T) {
 				time.Sleep(5 * time.Millisecond)
 			}
 		}
-		cancelBuild()
+		if !fixture.serverTimeout {
+			cancelBuild()
+		}
 		buildErr := <-finished
+		cancelBuild()
+		if fixture.serverTimeout {
+			var timeoutError *pgconn.PgError
+			if !errors.As(buildErr, &timeoutError) || timeoutError.Code != "55P03" || builder.Conn().IsClosed() {
+				testutil.Rollback(t, writer)
+				t.Fatal("expected server lock timeout on an open connection", buildErr)
+			}
+		}
+		// Клиент уже мог вернуть context canceled, пока сервер еще ждет writer.
+		active := true
+		for active && ctx.Err() == nil {
+			if err := pool.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE pid=$1 AND state='active')", builderPID).Scan(&active); err != nil {
+				testutil.Rollback(t, writer)
+				t.Fatal(err)
+			}
+			if active {
+				time.Sleep(5 * time.Millisecond)
+			}
+		}
+		builder.Release()
 		testutil.Rollback(t, writer)
-		if !invalid || buildErr == nil {
-			t.Fatal("fixture did not leave an invalid index", buildErr)
+		if !invalid || buildErr == nil || ctx.Err() != nil {
+			t.Fatal("fixture did not leave an invalid index", fixture.name, buildErr, ctx.Err())
 		}
 		if _, err := provider.Up(ctx); err == nil || !strings.Contains(err.Error(), "not ready or has an unexpected definition") {
-			t.Fatal("INVALID index must block migration", err)
+			t.Fatal("INVALID index must block migration", fixture.name, err)
 		}
 		var applied bool
 		if err := pool.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM goose_db_version WHERE version_id=$1 AND is_applied)", fixture.version).Scan(&applied); err != nil || applied {
@@ -208,7 +253,8 @@ func TestFileCursorMigrationRecovery(t *testing.T) {
 		if _, err := pool.Exec(ctx, "DROP INDEX CONCURRENTLY "+fixture.name); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := pool.Exec(ctx, "CREATE INDEX "+fixture.name+" ON files (id)"); err != nil {
+		wrongColumn := strings.TrimSpace(strings.Split(fixture.columns, ",")[0])
+		if _, err := pool.Exec(ctx, "CREATE INDEX "+fixture.name+" ON "+fixture.table+" ("+wrongColumn+")"); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := provider.Up(ctx); err == nil || !strings.Contains(err.Error(), "not ready or has an unexpected definition") {

@@ -13,10 +13,18 @@ import (
 )
 
 type MediaDeletedOwners struct {
-	UserID       uuid.UUID `sql:"primary_key"`
-	RequestID    uuid.UUID
-	Revision     int64
-	DeletedAt    time.Time
-	CursorFileID uuid.UUID
-	ProcessedAt  *time.Time
+	UserID            uuid.UUID `sql:"primary_key"`
+	RequestID         uuid.UUID
+	Revision          int64
+	DeletedAt         time.Time
+	CursorFileID      uuid.UUID
+	ProcessedAt       *time.Time
+	AckTargetState    string
+	AckDeliveredState *string
+	AckDeliveredAt    *time.Time
+	AckNextAttemptAt  time.Time
+	AckAttempts       int32
+	AckLeaseToken     *uuid.UUID
+	AckLeaseUntil     *time.Time
+	AckLastError      string
 }
