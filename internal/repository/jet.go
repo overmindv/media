@@ -112,7 +112,7 @@ func activeBinding(fileID pg.StringExpression) pg.BoolExpression {
 func rejectedEvent(from pg.ReadableTable, fileID, code pg.StringExpression) pg.InsertStatement {
 	return outbox.INSERT(outbox.ID, outbox.AggregateType, outbox.AggregateID, outbox.EventType, outbox.Payload).
 		QUERY(pg.SELECT(randomUUID, pg.Text("file"), fileID, pg.Text("file.rejected"),
-			pg.Func("jsonb_build_object", pg.Text("file_id"), pg.CAST(fileID).AS_TEXT(), pg.Text("code"), code)).
+			pg.Func("jsonb_build_object", pg.Text(fileIDField), pg.CAST(fileID).AS_TEXT(), pg.Text("code"), code)).
 			FROM(from))
 }
 
@@ -122,7 +122,7 @@ func fileEvent(id, eventType string, payload pg.Expression) pg.InsertStatement {
 }
 
 func fileIDPayload(id string) pg.Expression {
-	return pg.Func("jsonb_build_object", pg.Text("file_id"), pg.CAST(uuidParam(id)).AS_TEXT())
+	return pg.Func("jsonb_build_object", pg.Text(fileIDField), pg.CAST(uuidParam(id)).AS_TEXT())
 }
 
 // Jet 2.15 поддерживает AS и AS NOT MATERIALIZED. Эти запросы явно
