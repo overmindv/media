@@ -226,7 +226,7 @@ func (r *Postgres) SaveVariants(ctx context.Context, job domain.Job, variantPref
 	if finishErr := finishJob(ctx, tx, job); finishErr != nil {
 		return finishErr
 	}
-	payload, err := json.Marshal(map[string]string{"file_id": job.FileID})
+	payload, err := json.Marshal(map[string]string{fileIDField: job.FileID})
 	if err != nil {
 		return fmt.Errorf("сериализовать ready event: %w", err)
 	}
@@ -264,7 +264,7 @@ func (r *Postgres) RejectFile(ctx context.Context, job domain.Job, failureCode s
 	if finishErr := finishJob(ctx, tx, job); finishErr != nil {
 		return finishErr
 	}
-	payload, err := json.Marshal(map[string]string{"file_id": job.FileID, "code": failureCode})
+	payload, err := json.Marshal(map[string]string{fileIDField: job.FileID, "code": failureCode})
 	if err != nil {
 		return fmt.Errorf("сериализовать rejected event: %w", err)
 	}
@@ -284,7 +284,7 @@ func (r *Postgres) RetryJob(ctx context.Context, job domain.Job, processingErr e
 	}
 	delay := time.Duration(1<<min(job.Attempts, 8)) * time.Second
 	var retried bool
-	fileID, kind, status := pg.StringColumn("file_id"), pg.StringColumn("kind"), pg.StringColumn("status")
+	fileID, kind, status := pg.StringColumn(fileIDField), pg.StringColumn("kind"), pg.StringColumn("status")
 	rejectedID := pg.StringColumn("id")
 	nextStatus := pg.CASE().WHEN(jobs.Attempts.GT_EQ(pg.Int32(10)).AND(jobs.Kind.NOT_EQ(uploadCleanup))).
 		THEN(jobFailed).ELSE(jobPending)
@@ -313,7 +313,7 @@ func (r *Postgres) RetryJob(ctx context.Context, job domain.Job, processingErr e
 func (r *Postgres) RetryScanJob(ctx context.Context, job domain.Job) error {
 	delay := time.Duration(1<<min(job.Attempts, 8)) * time.Second
 	var retried bool
-	fileID := pg.StringColumn("file_id")
+	fileID := pg.StringColumn(fileIDField)
 	retry := pg.CTE("retried", fileID).AS(
 		jobs.UPDATE(jobs.Status, jobs.AvailableAt, jobs.LastError, jobs.LockedAt, jobs.LeaseToken, jobs.LeaseUntil, jobs.UpdatedAt).
 			SET(jobPending, pg.TimestampzT(time.Now().Add(delay)), pg.Text("scan_unavailable"), pg.NULL, pg.NULL, pg.NULL, pg.NOW()).

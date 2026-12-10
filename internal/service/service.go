@@ -459,7 +459,7 @@ func (s *Service) validateInput(input domain.CreateUploadInput) error {
 		return apperror.New(apperror.ValidationError, "вложения и архивы должны быть приватными", http.StatusBadRequest)
 	}
 	allowed := map[string]bool{
-		"image/jpeg": true, "image/png": true, "image/webp": true,
+		jpegMediaType: true, pngMediaType: true, webpMediaType: true,
 		"application/pdf": true, "application/zip": true, "application/gzip": true,
 		"application/x-tar": true,
 		"application/vnd.openxmlformats-officedocument.wordprocessingml.document":   true,
@@ -473,7 +473,7 @@ func (s *Service) validateInput(input domain.CreateUploadInput) error {
 		if input.Visibility != domain.VisibilityPublic {
 			return apperror.New(apperror.ValidationError, "аватар должен быть публичным", http.StatusBadRequest)
 		}
-		if input.ContentType != "image/jpeg" && input.ContentType != "image/png" && input.ContentType != "image/webp" {
+		if input.ContentType != jpegMediaType && input.ContentType != pngMediaType && input.ContentType != webpMediaType {
 			return apperror.New(apperror.UnsupportedMediaType, "аватар должен быть JPEG, PNG или WebP", http.StatusUnsupportedMediaType)
 		}
 	}
