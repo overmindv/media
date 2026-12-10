@@ -208,7 +208,7 @@ func TestFileCursorMigrationRecovery(t *testing.T) {
 			if err := pool.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM pg_index WHERE indexrelid=to_regclass($1) AND NOT indisvalid)", fixture.name).Scan(&invalid); err != nil {
 				cancelBuild()
 				testutil.Rollback(t, writer)
-				<-finished
+				<-finished //nolint:errcheck // Сборка индекса отменена, ждём освобождения подключения.
 				t.Fatal(err)
 			}
 			if !invalid {

@@ -56,7 +56,7 @@ func inventoryDeliveryStatement(prefix, after, upper string, size int) pg.Statem
 
 func inventoryUploadStatement(bucket, after, upper string, size int) pg.Statement {
 	key := inventoryKey(sessions.ObjectKey)
-	objectKey, fileID := pg.StringColumn("key"), pg.StringColumn("file_id")
+	objectKey, fileID := pg.StringColumn("key"), pg.StringColumn(fileIDField)
 	completed, cleaned := pg.TimestampzColumn("completed_at"), pg.TimestampzColumn("cleaned_at")
 	candidates := pg.CTE("candidates", objectKey, fileID, completed, cleaned).AS(
 		pg.SELECT(key, sessions.FileID, sessions.CompletedAt, sessions.CleanedAt).FROM(sessions).

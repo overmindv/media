@@ -35,7 +35,7 @@ func (r *Postgres) ScheduleUploadCleanup(ctx context.Context, cutoff time.Time) 
 		if lockErr := lockQuotaBatch(ctx, tx, ids); lockErr != nil {
 			return lockErr
 		}
-		expiredFileID := pg.StringColumn("file_id")
+		expiredFileID := pg.StringColumn(fileIDField)
 		expired := pg.CTE("expired", expiredFileID).AS(sessions.UPDATE(sessions.CleanupQueuedAt).SET(statementTime).
 			FROM(files).WHERE(pg.AND(sessions.FileID.EQ(files.ID), files.ID.EQ(pg.ANY(uuidArray(ids))), eligible)).
 			RETURNING(sessions.FileID))

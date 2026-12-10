@@ -41,7 +41,7 @@ func claimJobStatement(allowCleanup bool) pg.Statement {
 }
 
 func leaseDeadline() pg.TimestampzExpression {
-	interval := pg.IntervalExp(pg.Raw("make_interval(secs => #seconds)", pg.RawArgs{"#seconds": JobLease.Seconds()}))
+	interval := pg.IntervalExp(pg.Raw("make_interval(secs => #seconds)", pg.RawArgs{secondsIntervalParameter: JobLease.Seconds()}))
 
 	return statementTime.ADD(interval)
 }
