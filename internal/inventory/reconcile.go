@@ -47,7 +47,9 @@ type Options struct {
 }
 
 func Compare(ctx context.Context, metadata, objects Page, opts Options, emit func(Finding) error) (Summary, error) {
-	summary := Summary{Kind: "summary"}
+	summary := Summary{
+		Kind: "summary",
+	}
 	if opts.Prefix == "" || opts.PageSize < 1 || opts.PageSize > 1000 || opts.MaxEntries < 1 ||
 		(opts.After != "" && !strings.HasPrefix(opts.After, opts.Prefix)) || opts.Cutoff.IsZero() {
 		return summary, fmt.Errorf("invalid inventory options")
@@ -56,8 +58,18 @@ func Compare(ctx context.Context, metadata, objects Page, opts Options, emit fun
 	if start == "" {
 		start = opts.Prefix
 	}
-	db := cursor{load: metadata, prefix: opts.Prefix, after: start, size: opts.PageSize}
-	s3 := cursor{load: objects, prefix: opts.Prefix, after: start, size: opts.PageSize}
+	db := cursor{
+		load:   metadata,
+		prefix: opts.Prefix,
+		after:  start,
+		size:   opts.PageSize,
+	}
+	s3 := cursor{
+		load:   objects,
+		prefix: opts.Prefix,
+		after:  start,
+		size:   opts.PageSize,
+	}
 	last := start
 	for {
 		if err := ctx.Err(); err != nil {
@@ -113,7 +125,10 @@ func Compare(ctx context.Context, metadata, objects Page, opts Options, emit fun
 
 			continue
 		}
-		if err := emit(Finding{Kind: kind, Key: last}); err != nil {
+		if err := emit(Finding{
+			Kind: kind,
+			Key:  last,
+		}); err != nil {
 			return summary, fmt.Errorf("write finding: %w", err)
 		}
 		switch kind {

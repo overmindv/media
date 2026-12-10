@@ -94,7 +94,10 @@ func (s *Service) CreateUpload(ctx context.Context, input domain.CreateUploadInp
 	}
 	ctx, cancelInit := context.WithTimeout(ctx, 20*time.Second)
 	defer cancelInit()
-	quota := domain.UploadQuota{MaxBytes: s.config.UserQuotaBytes, MaxMultipartSessions: s.config.MaxMultipartSessions}
+	quota := domain.UploadQuota{
+		MaxBytes:             s.config.UserQuotaBytes,
+		MaxMultipartSessions: s.config.MaxMultipartSessions,
+	}
 	if err := s.repository.CreateUpload(ctx, file, session, quota); err != nil {
 		return domain.UploadTarget{}, fmt.Errorf("зарезервировать место для загрузки: %w", err)
 	}
@@ -312,7 +315,9 @@ func (s *Service) DownloadURL(ctx context.Context, id, variant string, actor dom
 			return domain.Download{}, apperror.New(apperror.FileNotReady, "вариант файла не готов", http.StatusConflict)
 		}
 
-		return domain.Download{URL: s.config.PublicBaseURL + "/" + key}, nil
+		return domain.Download{
+			URL: s.config.PublicBaseURL + "/" + key,
+		}, nil
 	}
 	expiresAt := s.now().Add(s.config.DownloadTTL)
 	url, err := s.storage.PresignGet(ctx, s.config.S3.MediaBucket, key, s.config.DownloadTTL, original)

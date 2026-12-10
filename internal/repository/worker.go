@@ -341,7 +341,7 @@ func (r *Postgres) ScanBacklog(ctx context.Context) (int64, error) {
 	return count, err
 }
 
-// PreparePurge excludes the blob from dedup before returning any keys for S3 deletion.
+// PreparePurge исключает blob из дедупликации перед выдачей ключей для удаления из S3.
 func (r *Postgres) PreparePurge(ctx context.Context, job domain.Job) ([]string, error) {
 	var keys []string
 	err := pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {

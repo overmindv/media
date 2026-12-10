@@ -57,7 +57,9 @@ func NewS3(ctx context.Context, cfg config.S3) (*S3, error) {
 
 // Ping проверяет доступность media bucket.
 func (s *S3) Ping(ctx context.Context) error {
-	_, err := s.client.HeadBucket(ctx, &s3.HeadBucketInput{Bucket: aws.String(s.mediaBucket)})
+	_, err := s.client.HeadBucket(ctx, &s3.HeadBucketInput{
+		Bucket: aws.String(s.mediaBucket),
+	})
 	if err != nil {
 		return fmt.Errorf("head media bucket: %w", err)
 	}
@@ -157,13 +159,18 @@ func (s *S3) CompleteMultipart(ctx context.Context, bucket, key, uploadID string
 
 func (s *S3) AbortMultipart(ctx context.Context, bucket, key, uploadID string) error {
 	_, err := s.client.AbortMultipartUpload(ctx, &s3.AbortMultipartUploadInput{
-		Bucket: aws.String(bucket), Key: aws.String(key), UploadId: aws.String(uploadID),
+		Bucket:   aws.String(bucket),
+		Key:      aws.String(key),
+		UploadId: aws.String(uploadID),
 	})
 	if err != nil && !isMissingUpload(err) {
 		return fmt.Errorf("abort multipart upload: %w", err)
 	}
 	parts, err := s.client.ListParts(ctx, &s3.ListPartsInput{
-		Bucket: aws.String(bucket), Key: aws.String(key), UploadId: aws.String(uploadID), MaxParts: aws.Int32(1),
+		Bucket:   aws.String(bucket),
+		Key:      aws.String(key),
+		UploadId: aws.String(uploadID),
+		MaxParts: aws.Int32(1),
 	})
 	if isMissingUpload(err) {
 		return nil
@@ -232,7 +239,10 @@ func (s *S3) PresignGet(ctx context.Context, bucket, key string, ttl time.Durati
 
 // Get открывает поток чтения объекта; закрытие потока остаётся вызывающей стороне.
 func (s *S3) Get(ctx context.Context, bucket, key string) (io.ReadCloser, error) {
-	result, err := s.client.GetObject(ctx, &s3.GetObjectInput{Bucket: aws.String(bucket), Key: aws.String(key)})
+	result, err := s.client.GetObject(ctx, &s3.GetObjectInput{
+		Bucket: aws.String(bucket),
+		Key:    aws.String(key),
+	})
 	if err != nil {
 		return nil, fmt.Errorf("get object: %w", err)
 	}
@@ -284,7 +294,10 @@ func (s *S3) Copy(ctx context.Context, sourceBucket, sourceKey, targetBucket, ta
 
 // Delete удаляет физический объект из storage.
 func (s *S3) Delete(ctx context.Context, bucket, key string) error {
-	_, err := s.client.DeleteObject(ctx, &s3.DeleteObjectInput{Bucket: aws.String(bucket), Key: aws.String(key)})
+	_, err := s.client.DeleteObject(ctx, &s3.DeleteObjectInput{
+		Bucket: aws.String(bucket),
+		Key:    aws.String(key),
+	})
 	if err != nil {
 		return fmt.Errorf("delete object: %w", err)
 	}

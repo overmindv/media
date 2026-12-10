@@ -127,7 +127,9 @@ func fileIDPayload(id string) pg.Expression {
 
 // Jet 2.15 поддерживает AS и AS NOT MATERIALIZED. Эти запросы явно
 // материализуют первый CTE, чтобы сохранить границы выборки PostgreSQL.
-type firstCTEMaterialized struct{ pg.Statement }
+type firstCTEMaterialized struct {
+	pg.Statement
+}
 
 func (s firstCTEMaterialized) Sql() (string, []any) {
 	sql, args := s.Statement.Sql()

@@ -19,22 +19,26 @@ type Client struct {
 }
 
 func NewClient(socket string) *Client {
-	dialer := net.Dialer{Timeout: 2 * time.Second}
+	dialer := net.Dialer{
+		Timeout: 2 * time.Second,
+	}
 
-	return &Client{http: &http.Client{
-		Transport: &http.Transport{
-			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-				return dialer.DialContext(ctx, "unix", socket)
+	return &Client{
+		http: &http.Client{
+			Transport: &http.Transport{
+				DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+					return dialer.DialContext(ctx, "unix", socket)
+				},
+				MaxConnsPerHost:        1,
+				MaxIdleConnsPerHost:    1,
+				IdleConnTimeout:        30 * time.Second,
+				MaxResponseHeaderBytes: 4096,
+				DisableCompression:     true,
 			},
-			MaxConnsPerHost:        1,
-			MaxIdleConnsPerHost:    1,
-			IdleConnTimeout:        30 * time.Second,
-			MaxResponseHeaderBytes: 4096,
-			DisableCompression:     true,
+			Timeout:       jobTimeout + 5*time.Second,
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		},
-		Timeout:       jobTimeout + 5*time.Second,
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}}
+	}
 }
 
 func (c *Client) Render(ctx context.Context, path string, widths []int, consume func(int, io.Reader, int64) error) error {
@@ -78,7 +82,10 @@ func (c *Client) Render(ctx context.Context, path string, widths []int, consume 
 		if err := binary.Read(response.Body, binary.BigEndian, &size); err != nil || size == 0 || size > MaxOutputBytes {
 			return ErrUnavailable
 		}
-		part := &io.LimitedReader{R: response.Body, N: int64(size)}
+		part := &io.LimitedReader{
+			R: response.Body,
+			N: int64(size),
+		}
 		if err := consume(width, part, int64(size)); err != nil {
 			return err
 		}

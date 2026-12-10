@@ -20,11 +20,16 @@ type ClamAV struct {
 }
 
 func NewClamAV(address string, timeout time.Duration) *ClamAV {
-	return &ClamAV{address: address, timeout: timeout}
+	return &ClamAV{
+		address: address,
+		timeout: timeout,
+	}
 }
 
 func (c *ClamAV) Scan(ctx context.Context, source io.Reader) (bool, error) {
-	dialer := net.Dialer{Timeout: 2 * time.Second}
+	dialer := net.Dialer{
+		Timeout: 2 * time.Second,
+	}
 	conn, err := dialer.DialContext(ctx, "tcp", c.address)
 	if err != nil {
 		return false, errors.Join(errScanUnavailable, ctx.Err())

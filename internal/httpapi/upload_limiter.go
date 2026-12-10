@@ -72,7 +72,11 @@ func (l *uploadLimiter) Allow(key string) bool {
 	}
 	// TrimSpace в actorFromRequest может оставить ссылку на весь буфер заголовка.
 	stored := strings.Clone(key)
-	item := &uploadWindow{key: stored, started: now, count: 1}
+	item := &uploadWindow{
+		key:     stored,
+		started: now,
+		count:   1,
+	}
 	l.items[stored] = l.windows.PushBack(item)
 
 	return true

@@ -11,7 +11,9 @@ import (
 )
 
 func acknowledgementDeadline(delay time.Duration) pg.TimestampzExpression {
-	interval := pg.IntervalExp(pg.Raw("make_interval(secs => #seconds)", pg.RawArgs{secondsIntervalParameter: delay.Seconds()}))
+	interval := pg.IntervalExp(pg.Raw("make_interval(secs => #seconds)", pg.RawArgs{
+		secondsIntervalParameter: delay.Seconds(),
+	}))
 
 	return statementTime.ADD(interval)
 }

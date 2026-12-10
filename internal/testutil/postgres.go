@@ -48,7 +48,10 @@ func componentConfig(dsn string) (*pgxpool.Config, error) {
 }
 
 func UploadQuota() domain.UploadQuota {
-	return domain.UploadQuota{MaxBytes: 5 << 30, MaxMultipartSessions: 4}
+	return domain.UploadQuota{
+		MaxBytes:             5 << 30,
+		MaxMultipartSessions: 4,
+	}
 }
 
 func Postgres(t testing.TB) *pgxpool.Pool {

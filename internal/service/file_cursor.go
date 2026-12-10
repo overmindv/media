@@ -34,7 +34,12 @@ func encodeFileCursor(position domain.FilePosition, scope string) (string, error
 	if err != nil || id.String() != position.ID || !validFileCursorTime(position.CreatedAt) {
 		return "", errInvalidFileCursor
 	}
-	data, err := json.Marshal(fileCursor{Version: 1, Scope: scope, Micros: position.CreatedAt.UnixMicro(), ID: position.ID})
+	data, err := json.Marshal(fileCursor{
+		Version: 1,
+		Scope:   scope,
+		Micros:  position.CreatedAt.UnixMicro(),
+		ID:      position.ID,
+	})
 	if err != nil {
 		return "", err
 	}
@@ -63,7 +68,10 @@ func decodeFileCursor(cursor, scope string) (*domain.FilePosition, error) {
 	if err != nil || !bytes.Equal(data, canonical) || base64.RawURLEncoding.EncodeToString(data) != cursor || payload.Version != 1 || payload.Scope != scope {
 		return nil, errInvalidFileCursor
 	}
-	position := domain.FilePosition{ID: payload.ID, CreatedAt: time.UnixMicro(payload.Micros).UTC()}
+	position := domain.FilePosition{
+		ID:        payload.ID,
+		CreatedAt: time.UnixMicro(payload.Micros).UTC(),
+	}
 	id, err := uuid.Parse(position.ID)
 	if err != nil || id.String() != position.ID || !validFileCursorTime(position.CreatedAt) {
 		return nil, errInvalidFileCursor

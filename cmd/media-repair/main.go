@@ -84,8 +84,15 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) error {
 		return fmt.Errorf("invalid repair database configuration")
 	}
 	defer pool.Close()
-	objects, err := storage.NewS3(ctx, config.S3{Region: "us-east-1", Endpoint: endpoint, PublicEndpoint: endpoint,
-		MediaBucket: bucket, PathStyle: true, AccessKey: access, SecretKey: secret})
+	objects, err := storage.NewS3(ctx, config.S3{
+		Region:         "us-east-1",
+		Endpoint:       endpoint,
+		PublicEndpoint: endpoint,
+		MediaBucket:    bucket,
+		PathStyle:      true,
+		AccessKey:      access,
+		SecretKey:      secret,
+	})
 	if err != nil {
 		return fmt.Errorf("repair object storage unavailable")
 	}
@@ -101,8 +108,14 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) error {
 			return fmt.Errorf("owner tombstone application failed")
 		}
 	}
-	runner := repairrun.Runner{Repository: repo, Objects: objects, Bucket: bucket, Now: func() time.Time { return time.Now().UTC() },
-		Grace: *grace, Retention: *retention}
+	runner := repairrun.Runner{
+		Repository: repo,
+		Objects:    objects,
+		Bucket:     bucket,
+		Now:        func() time.Time { return time.Now().UTC() },
+		Grace:      *grace,
+		Retention:  *retention,
+	}
 	var result repairrun.Summary
 	if *observe {
 		result, err = runner.Observe(ctx, *prefix, *after, *limit)

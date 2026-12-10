@@ -232,7 +232,10 @@ func actorFromRequest(r *http.Request) domain.Actor {
 		}
 	}
 
-	return domain.Actor{UserID: strings.TrimSpace(r.Header.Get(userIDHeader)), Roles: roles}
+	return domain.Actor{
+		UserID: strings.TrimSpace(r.Header.Get(userIDHeader)),
+		Roles:  roles,
+	}
 }
 
 func decode(w http.ResponseWriter, r *http.Request, target any) bool {

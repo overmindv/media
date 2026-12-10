@@ -12,7 +12,9 @@ import (
 )
 
 func (s *S3) VerifyRepairBucket(ctx context.Context, bucket string) error {
-	state, err := s.client.GetBucketVersioning(ctx, &s3.GetBucketVersioningInput{Bucket: aws.String(bucket)})
+	state, err := s.client.GetBucketVersioning(ctx, &s3.GetBucketVersioningInput{
+		Bucket: aws.String(bucket),
+	})
 	if err != nil || state.Status != types.BucketVersioningStatusEnabled {
 		return repair.ErrUnsafe
 	}
@@ -25,7 +27,10 @@ func (s *S3) RepairPage(ctx context.Context, bucket, prefix, after string, limit
 		return repair.ObjectPage{}, repair.ErrUnsafe
 	}
 	page, err := s.client.ListObjectVersions(ctx, &s3.ListObjectVersionsInput{
-		Bucket: aws.String(bucket), Prefix: aws.String(prefix), KeyMarker: aws.String(after), MaxKeys: aws.Int32(1000),
+		Bucket:    aws.String(bucket),
+		Prefix:    aws.String(prefix),
+		KeyMarker: aws.String(after),
+		MaxKeys:   aws.Int32(1000),
 	})
 	if err != nil {
 		return repair.ObjectPage{}, err
@@ -35,14 +40,24 @@ func (s *S3) RepairPage(ctx context.Context, bucket, prefix, after string, limit
 	for _, item := range page.Versions {
 		if key := aws.ToString(item.Key); key > after {
 			keys[key] = true
-			grouped[key] = append(grouped[key], repair.Version{ID: aws.ToString(item.VersionId), ETag: aws.ToString(item.ETag),
-				ModifiedAt: aws.ToTime(item.LastModified), Size: aws.ToInt64(item.Size), Latest: aws.ToBool(item.IsLatest)})
+			grouped[key] = append(grouped[key], repair.Version{
+				ID:         aws.ToString(item.VersionId),
+				ETag:       aws.ToString(item.ETag),
+				ModifiedAt: aws.ToTime(item.LastModified),
+				Size:       aws.ToInt64(item.Size),
+				Latest:     aws.ToBool(item.IsLatest),
+			})
 		}
 	}
 	for _, item := range page.DeleteMarkers {
 		if key := aws.ToString(item.Key); key > after {
 			keys[key] = true
-			grouped[key] = append(grouped[key], repair.Version{ID: aws.ToString(item.VersionId), ModifiedAt: aws.ToTime(item.LastModified), Latest: aws.ToBool(item.IsLatest), Marker: true})
+			grouped[key] = append(grouped[key], repair.Version{
+				ID:         aws.ToString(item.VersionId),
+				ModifiedAt: aws.ToTime(item.LastModified),
+				Latest:     aws.ToBool(item.IsLatest),
+				Marker:     true,
+			})
 		}
 	}
 	result := make([]string, 0, len(keys))
@@ -66,7 +81,10 @@ func (s *S3) RepairPage(ctx context.Context, bucket, prefix, after string, limit
 		}
 	}
 
-	return repair.ObjectPage{Keys: result, Snapshots: ready}, nil
+	return repair.ObjectPage{
+		Keys:      result,
+		Snapshots: ready,
+	}, nil
 }
 
 func (s *S3) RepairSnapshot(ctx context.Context, bucket, key string) (repair.Snapshot, error) {
@@ -74,7 +92,9 @@ func (s *S3) RepairSnapshot(ctx context.Context, bucket, key string) (repair.Sna
 		return nil, repair.ErrUnsafe
 	}
 	page, err := s.client.ListObjectVersions(ctx, &s3.ListObjectVersionsInput{
-		Bucket: aws.String(bucket), Prefix: aws.String(key), MaxKeys: aws.Int32(repair.MaxVersions),
+		Bucket:  aws.String(bucket),
+		Prefix:  aws.String(key),
+		MaxKeys: aws.Int32(repair.MaxVersions),
 	})
 	if err != nil {
 		return nil, err
@@ -85,14 +105,23 @@ func (s *S3) RepairSnapshot(ctx context.Context, bucket, key string) (repair.Sna
 	result := make(repair.Snapshot, 0)
 	for _, item := range page.Versions {
 		if aws.ToString(item.Key) == key {
-			result = append(result, repair.Version{ID: aws.ToString(item.VersionId), ETag: aws.ToString(item.ETag),
-				ModifiedAt: aws.ToTime(item.LastModified), Size: aws.ToInt64(item.Size), Latest: aws.ToBool(item.IsLatest)})
+			result = append(result, repair.Version{
+				ID:         aws.ToString(item.VersionId),
+				ETag:       aws.ToString(item.ETag),
+				ModifiedAt: aws.ToTime(item.LastModified),
+				Size:       aws.ToInt64(item.Size),
+				Latest:     aws.ToBool(item.IsLatest),
+			})
 		}
 	}
 	for _, item := range page.DeleteMarkers {
 		if aws.ToString(item.Key) == key {
-			result = append(result, repair.Version{ID: aws.ToString(item.VersionId), ModifiedAt: aws.ToTime(item.LastModified),
-				Latest: aws.ToBool(item.IsLatest), Marker: true})
+			result = append(result, repair.Version{
+				ID:         aws.ToString(item.VersionId),
+				ModifiedAt: aws.ToTime(item.LastModified),
+				Latest:     aws.ToBool(item.IsLatest),
+				Marker:     true,
+			})
 		}
 	}
 	if !result.Valid() {
@@ -137,7 +166,9 @@ func (s *S3) DeleteRepairVersions(ctx context.Context, bucket, key string, expec
 	})
 	for _, version := range current {
 		_, deleteErr := s.client.DeleteObject(ctx, &s3.DeleteObjectInput{
-			Bucket: aws.String(bucket), Key: aws.String(key), VersionId: aws.String(version.ID),
+			Bucket:    aws.String(bucket),
+			Key:       aws.String(key),
+			VersionId: aws.String(version.ID),
 		})
 		if deleteErr != nil {
 			return deleteErr

@@ -43,14 +43,22 @@ func (h *Handler) replaceVersionedAvatar(w http.ResponseWriter, r *http.Request,
 	}
 	id := r.PathValue("id")
 	h.bindingResponse(w, h.service.ReplaceResourceBinding(r.Context(), domain.ResourceBinding{
-		Scope: scope, ResourceID: id, EntityID: id, Version: body.Version,
-		BindingFiles: domain.BindingFiles{ActorUserID: id, FileIDs: ids},
+		Scope:      scope,
+		ResourceID: id,
+		EntityID:   id,
+		Version:    body.Version,
+		BindingFiles: domain.BindingFiles{
+			ActorUserID: id,
+			FileIDs:     ids,
+		},
 	}))
 }
 
 func (h *Handler) downloadPublishedAttachment(w http.ResponseWriter, r *http.Request, _ domain.BindingScope) {
 	ref := domain.PublishedAttachmentRef{
-		MaterialID: r.PathValue("material_id"), RevisionID: r.PathValue("revision_id"), FileID: r.PathValue("file_id"),
+		MaterialID: r.PathValue("material_id"),
+		RevisionID: r.PathValue("revision_id"),
+		FileID:     r.PathValue("file_id"),
 	}
 	result, err := h.service.DownloadPublishedAttachment(r.Context(), ref)
 	w.Header().Set("Cache-Control", "private, no-store")
@@ -78,7 +86,11 @@ func (h *Handler) checkBindingFiles(w http.ResponseWriter, r *http.Request, scop
 	if !h.decodeBinding(w, r, &body) {
 		return
 	}
-	input := domain.ResourceBinding{Scope: scope, ResourceID: body.MaterialID, BindingFiles: body.BindingFiles}
+	input := domain.ResourceBinding{
+		Scope:        scope,
+		ResourceID:   body.MaterialID,
+		BindingFiles: body.BindingFiles,
+	}
 	h.bindingResponse(w, h.service.CheckResourceBindingFiles(r.Context(), input))
 }
 
@@ -90,7 +102,11 @@ func (h *Handler) replaceResourceBinding(w http.ResponseWriter, r *http.Request,
 	if !h.decodeBinding(w, r, &body) {
 		return
 	}
-	input := domain.ResourceBinding{Scope: scope, BindingFiles: body.BindingFiles, Version: body.Version}
+	input := domain.ResourceBinding{
+		Scope:        scope,
+		BindingFiles: body.BindingFiles,
+		Version:      body.Version,
+	}
 	if scope == domain.BindingContentRevision {
 		input.ResourceID, input.EntityID = r.PathValue("material_id"), r.PathValue("revision_id")
 	} else {
