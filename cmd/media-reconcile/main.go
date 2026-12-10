@@ -9,9 +9,7 @@ import (
 	"io"
 	"net/url"
 	"os"
-	"os/signal"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -20,10 +18,11 @@ import (
 	"github.com/overmindv/media/internal/inventory"
 	"github.com/overmindv/media/internal/repository"
 	"github.com/overmindv/media/internal/storage"
+	"github.com/overmindv/parker"
 )
 
 func main() {
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, stop := parker.SignalContext(context.Background())
 	defer stop()
 	if err := run(ctx, os.Args[1:], os.Stdout, os.Stderr); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
