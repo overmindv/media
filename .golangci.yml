@@ -35,6 +35,8 @@ linters:
       enable:
         - shadow
     goconst:
+      # Тестовые примеры оставляем читаемыми. Рабочий код проверяется.
+      ignore-tests: true
       min-len: 2
       min-occurrences: 2
     misspell:

@@ -22,7 +22,7 @@ jobs:
           go-version-file: go.mod
       - uses: golangci/golangci-lint-action@v8
         with:
-          version: v2.11.4
+          version: v2.15.0
 
   test:
     runs-on: ubuntu-latest
@@ -43,7 +43,7 @@ jobs:
           go-version-file: go.mod
       - uses: golangci/golangci-lint-action@v8
         with:
-          version: v2.11.4
+          version: v2.15.0
           args: --build-tags component
 
   build:
