@@ -33,7 +33,7 @@ func TestCancellationStopsProcessGroup(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	cancel()
-	<-done
+	_ = <-done
 	if child == 0 {
 		t.Fatal("fixture child did not start")
 	}
