@@ -28,8 +28,12 @@ func TestMinIOMultipartRecovery(t *testing.T) {
 	}
 	ctx := t.Context()
 	s, err := NewS3(ctx, config.S3{
-		Region: "us-east-1", Endpoint: endpoint, PublicEndpoint: endpoint, PathStyle: true,
-		AccessKey: os.Getenv("DELIVERY_TEST_S3_ACCESS_KEY"), SecretKey: os.Getenv("DELIVERY_TEST_S3_SECRET_KEY"),
+		Region:         "us-east-1",
+		Endpoint:       endpoint,
+		PublicEndpoint: endpoint,
+		PathStyle:      true,
+		AccessKey:      os.Getenv("DELIVERY_TEST_S3_ACCESS_KEY"),
+		SecretKey:      os.Getenv("DELIVERY_TEST_S3_SECRET_KEY"),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -42,14 +46,20 @@ func TestMinIOMultipartRecovery(t *testing.T) {
 			t.Fatal(err)
 		}
 		part, err := s.client.UploadPart(ctx, &s3.UploadPartInput{
-			Bucket: aws.String(bucket), Key: aws.String(key), UploadId: aws.String(id),
-			PartNumber: aws.Int32(1), Body: strings.NewReader(multipartFixture),
+			Bucket:     aws.String(bucket),
+			Key:        aws.String(key),
+			UploadId:   aws.String(id),
+			PartNumber: aws.Int32(1),
+			Body:       strings.NewReader(multipartFixture),
 		})
 		if err != nil {
 			t.Fatal(err)
 		}
 
-		return key, id, []domain.CompletedPart{{PartNumber: 1, ETag: aws.ToString(part.ETag)}}
+		return key, id, []domain.CompletedPart{{
+			PartNumber: 1,
+			ETag:       aws.ToString(part.ETag),
+		}}
 	}
 	key, id, parts := start()
 	if err := s.CompleteMultipart(ctx, bucket, key, id, parts); err != nil {
@@ -69,7 +79,9 @@ func TestMinIOMultipartRecovery(t *testing.T) {
 		}
 	}
 	if _, err := s.client.ListParts(ctx, &s3.ListPartsInput{
-		Bucket: aws.String(bucket), Key: aws.String(key), UploadId: aws.String(id),
+		Bucket:   aws.String(bucket),
+		Key:      aws.String(key),
+		UploadId: aws.String(id),
 	}); !isMissingUpload(err) {
 		t.Error("aborted multipart upload still exists", err)
 	}
@@ -83,8 +95,12 @@ func TestMinIOQuotaSignedPart(t *testing.T) {
 	}
 	ctx := t.Context()
 	s, err := NewS3(ctx, config.S3{
-		Region: "us-east-1", Endpoint: endpoint, PublicEndpoint: endpoint, PathStyle: true,
-		AccessKey: os.Getenv("DELIVERY_TEST_S3_ACCESS_KEY"), SecretKey: os.Getenv("DELIVERY_TEST_S3_SECRET_KEY"),
+		Region:         "us-east-1",
+		Endpoint:       endpoint,
+		PublicEndpoint: endpoint,
+		PathStyle:      true,
+		AccessKey:      os.Getenv("DELIVERY_TEST_S3_ACCESS_KEY"),
+		SecretKey:      os.Getenv("DELIVERY_TEST_S3_SECRET_KEY"),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -99,7 +115,9 @@ func TestMinIOQuotaSignedPart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	client := &http.Client{Timeout: 5 * time.Second}
+	client := &http.Client{
+		Timeout: 5 * time.Second,
+	}
 	for _, data := range []string{"too many bytes", multipartFixture} {
 		req, err := http.NewRequestWithContext(ctx, http.MethodPut, url, strings.NewReader(data))
 		if err != nil {

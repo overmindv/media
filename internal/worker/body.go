@@ -20,7 +20,9 @@ func (r *onceReadCloser) Close() error {
 
 // cancelReadOnDone разблокирует Read через Close и дожидается callback при выходе.
 func cancelReadOnDone(ctx context.Context, body io.ReadCloser) (io.ReadCloser, func() error) {
-	reader := &onceReadCloser{ReadCloser: body}
+	reader := &onceReadCloser{
+		ReadCloser: body,
+	}
 	done := make(chan struct{})
 	stop := context.AfterFunc(ctx, func() {
 		defer close(done)

@@ -17,8 +17,11 @@ func (s *S3) InventoryPages(bucket, prefix string) inventory.Page {
 			return nil, false, fmt.Errorf("inventory page size must be between 1 and 1000")
 		}
 		page, err := s.client.ListObjectsV2(ctx, &s3.ListObjectsV2Input{
-			Bucket: aws.String(bucket), Prefix: aws.String(prefix), StartAfter: aws.String(after),
-			MaxKeys: aws.Int32(int32(size)), EncodingType: types.EncodingTypeUrl,
+			Bucket:       aws.String(bucket),
+			Prefix:       aws.String(prefix),
+			StartAfter:   aws.String(after),
+			MaxKeys:      aws.Int32(int32(size)),
+			EncodingType: types.EncodingTypeUrl,
 		})
 		if err != nil {
 			return nil, false, err
@@ -32,7 +35,10 @@ func (s *S3) InventoryPages(bucket, prefix string) inventory.Page {
 					return nil, false, fmt.Errorf("invalid encoded inventory key")
 				}
 			}
-			entries = append(entries, inventory.Entry{Key: key, LastModified: aws.ToTime(object.LastModified)})
+			entries = append(entries, inventory.Entry{
+				Key:          key,
+				LastModified: aws.ToTime(object.LastModified),
+			})
 		}
 
 		return entries, aws.ToBool(page.IsTruncated), nil

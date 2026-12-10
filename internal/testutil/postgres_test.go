@@ -66,11 +66,19 @@ func TestComponentConfigAcceptsDedicatedDatabase(t *testing.T) {
 	}
 }
 
-type componentFailure struct{ args []any }
+type componentFailure struct {
+	args []any
+}
 
-type componentProbe struct{ testing.TB }
+type componentProbe struct {
+	testing.TB
+}
 
-func (componentProbe) Fatal(args ...any) { panic(componentFailure{args: args}) }
+func (componentProbe) Fatal(args ...any) {
+	panic(componentFailure{
+		args: args,
+	})
+}
 
 //nolint:paralleltest // PostgresWithSeed получает DSN через env.
 func TestPostgresRejectsBeforeDial(t *testing.T) {
@@ -91,7 +99,11 @@ func TestPostgresRejectsBeforeDial(t *testing.T) {
 			_ = conn.Close()
 		}
 	}()
-	dsn := url.URL{Scheme: "postgres", Host: listener.Addr().String(), Path: "/media"}
+	dsn := url.URL{
+		Scheme: "postgres",
+		Host:   listener.Addr().String(),
+		Path:   "/media",
+	}
 	query := dsn.Query()
 	query.Set("sslmode", "disable")
 	query.Set("application_name", "media_test")
@@ -100,7 +112,9 @@ func TestPostgresRejectsBeforeDial(t *testing.T) {
 	var failure any
 	func() {
 		defer func() { failure = recover() }()
-		Postgres(componentProbe{TB: t})
+		Postgres(componentProbe{
+			TB: t,
+		})
 	}()
 	captured, ok := failure.(componentFailure)
 	if !ok || len(captured.args) != 1 || captured.args[0] != errComponentDSN {

@@ -27,9 +27,13 @@ func TestMinIODelivery(t *testing.T) {
 	}
 	ctx := context.Background()
 	s, err := NewS3(ctx, config.S3{
-		Region: "us-east-1", Endpoint: endpoint, PublicEndpoint: endpoint, PathStyle: true,
-		AccessKey: os.Getenv("DELIVERY_TEST_S3_ACCESS_KEY"), SecretKey: os.Getenv("DELIVERY_TEST_S3_SECRET_KEY"),
-		MediaBucket: "media",
+		Region:         "us-east-1",
+		Endpoint:       endpoint,
+		PublicEndpoint: endpoint,
+		PathStyle:      true,
+		AccessKey:      os.Getenv("DELIVERY_TEST_S3_ACCESS_KEY"),
+		SecretKey:      os.Getenv("DELIVERY_TEST_S3_SECRET_KEY"),
+		MediaBucket:    "media",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -52,15 +56,21 @@ func TestMinIODelivery(t *testing.T) {
 			t.Error("anonymous access must be denied", key, status)
 		}
 	}
-	for _, fixture := range []struct{ prefix, mime, data string }{
+	for _, fixture := range []struct {
+		prefix string
+		mime   string
+		data   string
+	}{
 		{"public/verified/originals/", "text/html", "<p>delivery fixture</p>"},
 		{"originals/", "image/svg+xml", `<svg xmlns="http://www.w3.org/2000/svg"><circle r="10"/></svg>`},
 	} {
 		key := fixture.prefix + uuid.NewString()
 		// Seed a legacy object without the upload headers.
 		_, err := s.client.PutObject(ctx, &s3.PutObjectInput{
-			Bucket: aws.String("media"), Key: aws.String(key),
-			ContentType: aws.String(fixture.mime), Body: strings.NewReader(fixture.data),
+			Bucket:      aws.String("media"),
+			Key:         aws.String(key),
+			ContentType: aws.String(fixture.mime),
+			Body:        strings.NewReader(fixture.data),
 		})
 		if err != nil {
 			t.Fatal(err)

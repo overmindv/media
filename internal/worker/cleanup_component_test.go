@@ -28,21 +28,45 @@ func TestWorkerRetriesMultipartCleanup(t *testing.T) {
 	id := uuid.NewString()
 	now := time.Now()
 	file := domain.File{
-		ID: id, OwnerUserID: uuid.NewString(), Purpose: domain.PurposeAttachment, Visibility: domain.VisibilityPrivate,
-		OriginalName: "fixture", DeclaredContentType: "application/pdf", SizeBytes: 1, ChecksumSHA256: "fixture",
-		Status: domain.StatusPendingUpload, CreatedAt: now.Add(-2 * time.Hour), UpdatedAt: now.Add(-2 * time.Hour),
+		ID:                  id,
+		OwnerUserID:         uuid.NewString(),
+		Purpose:             domain.PurposeAttachment,
+		Visibility:          domain.VisibilityPrivate,
+		OriginalName:        "fixture",
+		DeclaredContentType: "application/pdf",
+		SizeBytes:           1,
+		ChecksumSHA256:      "fixture",
+		Status:              domain.StatusPendingUpload,
+		CreatedAt:           now.Add(-2 * time.Hour),
+		UpdatedAt:           now.Add(-2 * time.Hour),
 	}
 	session := domain.UploadSession{
-		FileID: id, Mode: domain.UploadModeMultipart, Bucket: "quarantine", ObjectKey: "uploads/" + id, MultipartID: "fixture-upload",
-		ExpectedSize: 1, Checksum: "fixture", ContentType: "application/pdf", ExpiresAt: now.Add(-time.Hour),
+		FileID:       id,
+		Mode:         domain.UploadModeMultipart,
+		Bucket:       "quarantine",
+		ObjectKey:    "uploads/" + id,
+		MultipartID:  "fixture-upload",
+		ExpectedSize: 1,
+		Checksum:     "fixture",
+		ContentType:  "application/pdf",
+		ExpiresAt:    now.Add(-time.Hour),
 	}
 	if err := repo.CreateUpload(ctx, file, session, testutil.UploadQuota()); err != nil {
 		t.Fatal(err)
 	}
 	unavailable := errors.New("fixture storage outage")
-	objects := &cleanupStorage{abortErr: unavailable}
-	cfg := config.Config{S3: config.S3{QuarantineBucket: "quarantine", MediaBucket: "media"},
-		EnableUploadCleanup: true, DeleteRetention: 7 * 24 * time.Hour, UploadTTL: 15 * time.Minute}
+	objects := &cleanupStorage{
+		abortErr: unavailable,
+	}
+	cfg := config.Config{
+		S3: config.S3{
+			QuarantineBucket: "quarantine",
+			MediaBucket:      "media",
+		},
+		EnableUploadCleanup: true,
+		DeleteRetention:     7 * 24 * time.Hour,
+		UploadTTL:           15 * time.Minute,
+	}
 	processor := NewProcessor(repo, objects, nil, cfg, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if _, err := processor.runOne(ctx); !errors.Is(err, unavailable) {
 		t.Fatal("expected a retryable abort failure", err)
@@ -73,7 +97,14 @@ func TestCleanupAcceptsVerifiedWebPOnlyInPublicPrefix(t *testing.T) {
 	t.Parallel()
 
 	storage := &cleanupStorage{}
-	processor := &Processor{storage: storage, config: config.Config{S3: config.S3{MediaBucket: "media"}}}
+	processor := &Processor{
+		storage: storage,
+		config: config.Config{
+			S3: config.S3{
+				MediaBucket: "media",
+			},
+		},
+	}
 	key := domain.PublicVariantPrefix + "blob/lease/w128"
 	if err := processor.deleteMediaObject(t.Context(), key+".webp"); err != nil {
 		t.Fatal(err)

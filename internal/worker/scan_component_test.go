@@ -84,8 +84,15 @@ func TestPublicationRequiresScan(t *testing.T) {
 	pool := testutil.Postgres(t)
 	repo := repository.New(pool, false)
 	localRepo := repository.New(pool, true)
-	cfg := config.Config{S3: config.S3{MediaBucket: "media"}, PublicBaseURL: "https://media.invalid"}
-	objects := scanStore{data: make(map[string]string)}
+	cfg := config.Config{
+		S3: config.S3{
+			MediaBucket: "media",
+		},
+		PublicBaseURL: "https://media.invalid",
+	}
+	objects := scanStore{
+		data: make(map[string]string),
+	}
 	localCfg := cfg
 	localCfg.AllowUnscannedLocal = true
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -102,7 +109,9 @@ func TestPublicationRequiresScan(t *testing.T) {
 		t.Error("strict mode exposed a local blob")
 	}
 	localFiles := service.New(localRepo, objects, localCfg)
-	localURL, urlErr := localFiles.DownloadURL(ctx, legacy.ID, "", domain.Actor{UserID: legacy.OwnerUserID})
+	localURL, urlErr := localFiles.DownloadURL(ctx, legacy.ID, "", domain.Actor{
+		UserID: legacy.OwnerUserID,
+	})
 	if urlErr != nil || !strings.HasPrefix(localURL.URL, "https://signed.invalid/originals/local/") {
 		t.Errorf("want a signed local URL, got %v, err = %v", localURL, urlErr)
 	}
@@ -192,11 +201,20 @@ func TestRendererUnavailableNeverPublishes(t *testing.T) {
 	if err := png.Encode(&source, image.NewRGBA(image.Rect(0, 0, 12, 12))); err != nil {
 		t.Fatal(err)
 	}
-	objects := scanStore{data: make(map[string]string)}
+	objects := scanStore{
+		data: make(map[string]string),
+	}
 	file := queueFixture(t, repo, objects.data, source.String(), "image/png", domain.PurposeContentImage, domain.VisibilityPublic)
 	scanner := NewClamAV(scanReply(t, source.String(), "stream: OK\x00"), time.Second)
-	cfg := config.Config{S3: config.S3{MediaBucket: "media"}, Limits: config.Limits{MaxImagePixels: render.MaxPixels},
-		RenderSocket: filepath.Join(t.TempDir(), "offline.sock")}
+	cfg := config.Config{
+		S3: config.S3{
+			MediaBucket: "media",
+		},
+		Limits: config.Limits{
+			MaxImagePixels: render.MaxPixels,
+		},
+		RenderSocket: filepath.Join(t.TempDir(), "offline.sock"),
+	}
 	processor := NewProcessor(repo, objects, scanner, cfg, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if _, err := processor.runOne(t.Context()); !errors.Is(err, render.ErrUnavailable) {
 		t.Fatal("want renderer outage:", err)
@@ -223,15 +241,27 @@ func queueFixture(t testing.TB, repo *repository.Postgres, objects map[string]st
 	ctx := context.Background()
 	now := time.Now().UTC()
 	file := domain.File{
-		ID: uuid.NewString(), OwnerUserID: uuid.NewString(), Purpose: purpose,
-		Visibility: visibility, OriginalName: "fixture", DeclaredContentType: contentType,
-		SizeBytes: int64(len(data)), ChecksumSHA256: fmt.Sprintf("%x", sha256.Sum256([]byte(data))),
-		Status: domain.StatusPendingUpload, CreatedAt: now, UpdatedAt: now,
+		ID:                  uuid.NewString(),
+		OwnerUserID:         uuid.NewString(),
+		Purpose:             purpose,
+		Visibility:          visibility,
+		OriginalName:        "fixture",
+		DeclaredContentType: contentType,
+		SizeBytes:           int64(len(data)),
+		ChecksumSHA256:      fmt.Sprintf("%x", sha256.Sum256([]byte(data))),
+		Status:              domain.StatusPendingUpload,
+		CreatedAt:           now,
+		UpdatedAt:           now,
 	}
 	session := domain.UploadSession{
-		FileID: file.ID, Mode: domain.UploadModeSingle, Bucket: "q", ObjectKey: file.ID,
-		ExpectedSize: file.SizeBytes, Checksum: file.ChecksumSHA256, ContentType: file.DeclaredContentType,
-		ExpiresAt: now.Add(time.Hour),
+		FileID:       file.ID,
+		Mode:         domain.UploadModeSingle,
+		Bucket:       "q",
+		ObjectKey:    file.ID,
+		ExpectedSize: file.SizeBytes,
+		Checksum:     file.ChecksumSHA256,
+		ContentType:  file.DeclaredContentType,
+		ExpiresAt:    now.Add(time.Hour),
 	}
 	objects[session.Bucket+"/"+session.ObjectKey] = data
 	if err := repo.CreateUpload(ctx, file, session, testutil.UploadQuota()); err != nil {

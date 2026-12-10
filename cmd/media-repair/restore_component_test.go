@@ -39,15 +39,25 @@ func TestRepairCommandOnIsolatedCopy(t *testing.T) {
 	}
 	sdk := s3.NewFromConfig(cfg, func(options *s3.Options) { options.BaseEndpoint = aws.String(endpoint); options.UsePathStyle = true })
 	bucket := "repair-cli-" + uuid.NewString()
-	if _, err := sdk.CreateBucket(t.Context(), &s3.CreateBucketInput{Bucket: &bucket}); err != nil {
+	if _, err := sdk.CreateBucket(t.Context(), &s3.CreateBucketInput{
+		Bucket: &bucket,
+	}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := sdk.PutBucketVersioning(t.Context(), &s3.PutBucketVersioningInput{Bucket: &bucket,
-		VersioningConfiguration: &types.VersioningConfiguration{Status: types.BucketVersioningStatusEnabled}}); err != nil {
+	if _, err := sdk.PutBucketVersioning(t.Context(), &s3.PutBucketVersioningInput{
+		Bucket: &bucket,
+		VersioningConfiguration: &types.VersioningConfiguration{
+			Status: types.BucketVersioningStatusEnabled,
+		},
+	}); err != nil {
 		t.Fatal(err)
 	}
 	key := "originals/cli-orphan"
-	if _, err := sdk.PutObject(t.Context(), &s3.PutObjectInput{Bucket: &bucket, Key: &key, Body: strings.NewReader("fixture")}); err != nil {
+	if _, err := sdk.PutObject(t.Context(), &s3.PutObjectInput{
+		Bucket: &bucket,
+		Key:    &key,
+		Body:   strings.NewReader("fixture"),
+	}); err != nil {
 		t.Fatal(err)
 	}
 	pool := testutil.Postgres(t)
@@ -99,7 +109,10 @@ func TestRepairCommandOnIsolatedCopy(t *testing.T) {
 	if result := invoke("--apply"); result.Scanned != 0 {
 		t.Error("command repeated a completed repair", result)
 	}
-	versions, err := sdk.ListObjectVersions(t.Context(), &s3.ListObjectVersionsInput{Bucket: &bucket, Prefix: &key})
+	versions, err := sdk.ListObjectVersions(t.Context(), &s3.ListObjectVersionsInput{
+		Bucket: &bucket,
+		Prefix: &key,
+	})
 	if err != nil || len(versions.Versions) != 0 || len(versions.DeleteMarkers) != 0 {
 		t.Error("command retained historical bytes", err)
 	}

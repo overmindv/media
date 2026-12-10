@@ -236,7 +236,10 @@ func (p *Processor) process(ctx context.Context, job domain.Job) error {
 	body, closeBody := cancelReadOnDone(scanCtx, body)
 	defer func() { _ = closeBody() }()
 	hash := sha256.New()
-	limited := &io.LimitedReader{R: body, N: file.SizeBytes + 1}
+	limited := &io.LimitedReader{
+		R: body,
+		N: file.SizeBytes + 1,
+	}
 	input := io.TeeReader(limited, io.MultiWriter(temporary, hash))
 	verified := !p.config.AllowUnscannedLocal
 	clean := true
@@ -455,7 +458,18 @@ func readVariant(file *os.File, blobID, name, key string, maxWidth int) (domain.
 		return domain.Variant{}, fmt.Errorf("перемотать variant: %w", err)
 	}
 
-	return domain.Variant{ID: uuid.NewString(), BlobID: blobID, Name: name, Format: "webp", Width: dimensions.Width, Height: dimensions.Height, SizeBytes: info.Size(), ChecksumSHA256: hex.EncodeToString(hash.Sum(nil)), ObjectKey: key, CreatedAt: time.Now().UTC()}, nil
+	return domain.Variant{
+		ID:             uuid.NewString(),
+		BlobID:         blobID,
+		Name:           name,
+		Format:         "webp",
+		Width:          dimensions.Width,
+		Height:         dimensions.Height,
+		SizeBytes:      info.Size(),
+		ChecksumSHA256: hex.EncodeToString(hash.Sum(nil)),
+		ObjectKey:      key,
+		CreatedAt:      time.Now().UTC(),
+	}, nil
 }
 
 func (p *Processor) storeVariant(ctx context.Context, variant domain.Variant, reader io.Reader) error {

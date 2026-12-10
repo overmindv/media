@@ -212,7 +212,9 @@ func BenchmarkDuplicateComplete(b *testing.B) {
 		b.ReportAllocs()
 		media := service.New(repo, nil, config.Config{})
 		for b.Loop() {
-			if _, err := media.CompleteUpload(b.Context(), file.ID, nil, domain.Actor{UserID: file.OwnerUserID}); err != nil {
+			if _, err := media.CompleteUpload(b.Context(), file.ID, nil, domain.Actor{
+				UserID: file.OwnerUserID,
+			}); err != nil {
 				b.Fatal(err)
 			}
 		}

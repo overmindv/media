@@ -74,7 +74,9 @@ func (f *fakeRepository) CompleteUpload(ctx context.Context, _ string, verify fu
 	return f.file, nil
 }
 func (f *fakeRepository) ListFiles(context.Context, string, string, int, int) (domain.FileList, error) {
-	return domain.FileList{Items: []domain.File{f.file}}, nil
+	return domain.FileList{
+		Items: []domain.File{f.file},
+	}, nil
 }
 func (f *fakeRepository) ListFilesPage(context.Context, string, string, int, *domain.FilePosition) ([]domain.File, error) {
 	return []domain.File{f.file}, nil
@@ -94,9 +96,24 @@ func TestCreateUploadEnforcesAvatarPolicy(t *testing.T) {
 		sizeBytes   int64
 		visibility  domain.Visibility
 	}{
-		{name: "private", contentType: "image/jpeg", sizeBytes: 1024, visibility: domain.VisibilityPrivate},
-		{name: "pdf", contentType: "application/pdf", sizeBytes: 1024, visibility: domain.VisibilityPublic},
-		{name: "too large", contentType: "image/webp", sizeBytes: (5 << 20) + 1, visibility: domain.VisibilityPublic},
+		{
+			name:        "private",
+			contentType: "image/jpeg",
+			sizeBytes:   1024,
+			visibility:  domain.VisibilityPrivate,
+		},
+		{
+			name:        "pdf",
+			contentType: "application/pdf",
+			sizeBytes:   1024,
+			visibility:  domain.VisibilityPublic,
+		},
+		{
+			name:        "too large",
+			contentType: "image/webp",
+			sizeBytes:   (5 << 20) + 1,
+			visibility:  domain.VisibilityPublic,
+		},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -110,7 +127,9 @@ func TestCreateUploadEnforcesAvatarPolicy(t *testing.T) {
 				Checksum:     strings.Repeat("e", 64),
 				Purpose:      domain.PurposeAvatar,
 				Visibility:   test.visibility,
-			}, domain.Actor{UserID: "11111111-1111-1111-1111-111111111111"})
+			}, domain.Actor{
+				UserID: "11111111-1111-1111-1111-111111111111",
+			})
 			if err == nil {
 				t.Fatal("нарушение avatar policy должно быть отклонено")
 			}
@@ -122,14 +141,16 @@ func TestCreateUploadEnforcesAvatarPolicy(t *testing.T) {
 func TestResolvePublicFilesBuildsVariantURLs(t *testing.T) {
 	t.Parallel()
 
-	repository := &fakeRepository{public: []domain.PublicFile{{
-		FileID: "file-id",
-		URLs: map[string]string{
-			"w128":     domain.PublicVariantPrefix + "file/w128.webp",
-			"w320":     "variants/private/file/w320.webp",
-			"original": "originals/file",
-		},
-	}}}
+	repository := &fakeRepository{
+		public: []domain.PublicFile{{
+			FileID: "file-id",
+			URLs: map[string]string{
+				"w128":     domain.PublicVariantPrefix + "file/w128.webp",
+				"w320":     "variants/private/file/w320.webp",
+				"original": "originals/file",
+			},
+		}},
+	}
 	media := New(repository, nil, testConfig())
 	files, err := media.ResolvePublicFiles(context.Background(), []string{"file-id"}, []string{"w128", "w320"})
 	if err != nil {
@@ -147,15 +168,21 @@ func TestValidateAvatarChecksOwnershipAndState(t *testing.T) {
 
 	userID := "11111111-1111-1111-1111-111111111111"
 	fileID := "22222222-2222-2222-2222-222222222222"
-	repository := &fakeRepository{public: []domain.PublicFile{{FileID: fileID, URLs: map[string]string{
-		"w128": domain.PublicVariantPrefix + "file/w128.webp",
-	}}}, file: domain.File{
-		ID:          fileID,
-		OwnerUserID: userID,
-		Purpose:     domain.PurposeAvatar,
-		Visibility:  domain.VisibilityPublic,
-		Status:      domain.StatusReady,
-	}}
+	repository := &fakeRepository{
+		public: []domain.PublicFile{{
+			FileID: fileID,
+			URLs: map[string]string{
+				"w128": domain.PublicVariantPrefix + "file/w128.webp",
+			},
+		}},
+		file: domain.File{
+			ID:          fileID,
+			OwnerUserID: userID,
+			Purpose:     domain.PurposeAvatar,
+			Visibility:  domain.VisibilityPublic,
+			Status:      domain.StatusReady,
+		},
+	}
 	media := New(repository, &fakeStorage{}, testConfig())
 	if err := media.ValidateAvatar(context.Background(), userID, fileID); err != nil {
 		t.Fatalf("готовый avatar должен пройти проверку: %v", err)
@@ -232,8 +259,19 @@ func testConfig() config.Config {
 		PublicBaseURL:        "https://cdn.example",
 		UserQuotaBytes:       5 << 30,
 		MaxMultipartSessions: 4,
-		S3:                   config.S3{QuarantineBucket: "quarantine", MediaBucket: "media"},
-		Limits:               config.Limits{AvatarBytes: 5 << 20, MaxAvatarPixels: 12_000_000, ImageBytes: 20 << 20, DocumentBytes: 50 << 20, ArchiveBytes: 250 << 20, MultipartThreshold: 100 << 20, PartSize: 16 << 20},
+		S3: config.S3{
+			QuarantineBucket: "quarantine",
+			MediaBucket:      "media",
+		},
+		Limits: config.Limits{
+			AvatarBytes:        5 << 20,
+			MaxAvatarPixels:    12_000_000,
+			ImageBytes:         20 << 20,
+			DocumentBytes:      50 << 20,
+			ArchiveBytes:       250 << 20,
+			MultipartThreshold: 100 << 20,
+			PartSize:           16 << 20,
+		},
 	}
 }
 
@@ -245,10 +283,16 @@ func TestCreateUploadSelectsMode(t *testing.T) {
 	storage := &fakeStorage{}
 	media := New(repository, storage, testConfig())
 	input := domain.CreateUploadInput{
-		OriginalName: "photo.jpg", ContentType: "image/jpeg", SizeBytes: 1024,
-		Checksum: strings.Repeat("a", 64), Purpose: domain.PurposeAvatar, Visibility: domain.VisibilityPublic,
+		OriginalName: "photo.jpg",
+		ContentType:  "image/jpeg",
+		SizeBytes:    1024,
+		Checksum:     strings.Repeat("a", 64),
+		Purpose:      domain.PurposeAvatar,
+		Visibility:   domain.VisibilityPublic,
 	}
-	target, err := media.CreateUpload(context.Background(), input, domain.Actor{UserID: "11111111-1111-1111-1111-111111111111"})
+	target, err := media.CreateUpload(context.Background(), input, domain.Actor{
+		UserID: "11111111-1111-1111-1111-111111111111",
+	})
 	if err != nil {
 		t.Fatalf("создать single upload: %v", err)
 	}
@@ -257,7 +301,9 @@ func TestCreateUploadSelectsMode(t *testing.T) {
 	}
 	input.Purpose, input.Visibility, input.ContentType = domain.PurposeArchive, domain.VisibilityPrivate, "application/zip"
 	input.SizeBytes = 120 << 20
-	target, err = media.CreateUpload(context.Background(), input, domain.Actor{UserID: "11111111-1111-1111-1111-111111111111"})
+	target, err = media.CreateUpload(context.Background(), input, domain.Actor{
+		UserID: "11111111-1111-1111-1111-111111111111",
+	})
 	if err != nil {
 		t.Fatalf("создать multipart upload: %v", err)
 	}
@@ -272,16 +318,36 @@ func TestCompleteUploadIsIdempotent(t *testing.T) {
 
 	checksum := strings.Repeat("b", 64)
 	repository := &fakeRepository{
-		file:    domain.File{ID: "file-id", OwnerUserID: "owner", Status: domain.StatusPendingUpload},
-		session: domain.UploadSession{FileID: "file-id", Mode: domain.UploadModeSingle, ExpectedSize: 10, Checksum: checksum, ExpiresAt: time.Now().Add(time.Hour)},
+		file: domain.File{
+			ID:          "file-id",
+			OwnerUserID: "owner",
+			Status:      domain.StatusPendingUpload,
+		},
+		session: domain.UploadSession{
+			FileID:       "file-id",
+			Mode:         domain.UploadModeSingle,
+			ExpectedSize: 10,
+			Checksum:     checksum,
+			ExpiresAt:    time.Now().Add(time.Hour),
+		},
 	}
-	storage := &fakeStorage{info: ObjectInfo{SizeBytes: 10, Checksum: checksum, ContentType: "application/pdf"}}
+	storage := &fakeStorage{
+		info: ObjectInfo{
+			SizeBytes:   10,
+			Checksum:    checksum,
+			ContentType: "application/pdf",
+		},
+	}
 	media := New(repository, storage, testConfig())
-	file, err := media.CompleteUpload(context.Background(), "file-id", nil, domain.Actor{UserID: "owner"})
+	file, err := media.CompleteUpload(context.Background(), "file-id", nil, domain.Actor{
+		UserID: "owner",
+	})
 	if err != nil || file.Status != domain.StatusQuarantined {
 		t.Fatalf("завершить upload: file=%+v err=%v", file, err)
 	}
-	file, err = media.CompleteUpload(context.Background(), "file-id", nil, domain.Actor{UserID: "owner"})
+	file, err = media.CompleteUpload(context.Background(), "file-id", nil, domain.Actor{
+		UserID: "owner",
+	})
 	if err != nil || file.Status != domain.StatusQuarantined {
 		t.Fatalf("повторить upload: file=%+v err=%v", file, err)
 	}
@@ -293,9 +359,15 @@ func TestCreateUploadRejectsPublicArchive(t *testing.T) {
 
 	media := New(&fakeRepository{}, &fakeStorage{}, testConfig())
 	_, err := media.CreateUpload(context.Background(), domain.CreateUploadInput{
-		OriginalName: "data.zip", ContentType: "application/zip", SizeBytes: 10,
-		Checksum: strings.Repeat("c", 64), Purpose: domain.PurposeArchive, Visibility: domain.VisibilityPublic,
-	}, domain.Actor{UserID: "11111111-1111-1111-1111-111111111111"})
+		OriginalName: "data.zip",
+		ContentType:  "application/zip",
+		SizeBytes:    10,
+		Checksum:     strings.Repeat("c", 64),
+		Purpose:      domain.PurposeArchive,
+		Visibility:   domain.VisibilityPublic,
+	}, domain.Actor{
+		UserID: "11111111-1111-1111-1111-111111111111",
+	})
 	if err == nil {
 		t.Fatal("публичный архив должен быть отклонён")
 	}

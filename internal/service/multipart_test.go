@@ -25,13 +25,31 @@ func TestCompleteRecoversAfterMultipartWasCommitted(t *testing.T) {
 	t.Parallel()
 
 	repo := &fakeRepository{
-		file: domain.File{ID: "file", OwnerUserID: "owner", Status: domain.StatusPendingUpload},
-		session: domain.UploadSession{FileID: "file", Mode: domain.UploadModeMultipart, MultipartID: "id",
-			ExpectedSize: 10, Checksum: "known", ExpiresAt: time.Now().Add(time.Hour)},
+		file: domain.File{
+			ID:          "file",
+			OwnerUserID: "owner",
+			Status:      domain.StatusPendingUpload,
+		},
+		session: domain.UploadSession{
+			FileID:       "file",
+			Mode:         domain.UploadModeMultipart,
+			MultipartID:  "id",
+			ExpectedSize: 10,
+			Checksum:     "known",
+			ExpiresAt:    time.Now().Add(time.Hour),
+		},
 	}
-	objects := &completedMultipart{fakeStorage: fakeStorage{info: ObjectInfo{SizeBytes: 11}}}
+	objects := &completedMultipart{
+		fakeStorage: fakeStorage{
+			info: ObjectInfo{
+				SizeBytes: 11,
+			},
+		},
+	}
 	media := New(repo, objects, testConfig())
-	actor := domain.Actor{UserID: "owner"}
+	actor := domain.Actor{
+		UserID: "owner",
+	}
 	_, err := media.CompleteUpload(t.Context(), "file", nil, actor)
 	var appErr *apperror.Error
 	if !errors.As(err, &appErr) || appErr.Code != apperror.UploadIntegrityFailed || repo.file.Status != domain.StatusPendingUpload {

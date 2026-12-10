@@ -31,5 +31,8 @@ func (s *Service) DownloadPublishedAttachment(ctx context.Context, ref domain.Pu
 		return domain.Download{}, fmt.Errorf("sign published attachment: %w", err)
 	}
 
-	return domain.Download{URL: link, ExpiresAt: expiresAt}, nil
+	return domain.Download{
+		URL:       link,
+		ExpiresAt: expiresAt,
+	}, nil
 }

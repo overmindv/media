@@ -65,9 +65,14 @@ func (s *deadlineStore) Delete(ctx context.Context, bucket, key string) error {
 
 func deadlineProcessor(repo *repository.Postgres, objects *deadlineStore, scanner *ClamAV) *Processor {
 	return NewProcessor(repo, objects, scanner, config.Config{
-		WorkerJobTimeout: time.Second, WorkerPoll: 10 * time.Millisecond,
-		S3:              config.S3{MediaBucket: "media", QuarantineBucket: "q"},
-		DeleteRetention: 7 * 24 * time.Hour, UploadTTL: 15 * time.Minute,
+		WorkerJobTimeout: time.Second,
+		WorkerPoll:       10 * time.Millisecond,
+		S3: config.S3{
+			MediaBucket:      "media",
+			QuarantineBucket: "q",
+		},
+		DeleteRetention: 7 * 24 * time.Hour,
+		UploadTTL:       15 * time.Minute,
 	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
 }
 
@@ -75,7 +80,11 @@ func TestWorkerDeadlinePutAndQueueProgress(t *testing.T) {
 	t.Setenv(tempDirEnv, t.TempDir())
 	pool := testutil.Postgres(t)
 	repo := repository.New(pool, false)
-	objects := &deadlineStore{scanStore: scanStore{data: make(map[string]string)}}
+	objects := &deadlineStore{
+		scanStore: scanStore{
+			data: make(map[string]string),
+		},
+	}
 	first := queuePDF(t, repo, objects.data, cleanPDF)
 	second := queuePDF(t, repo, objects.data, cleanPDF+"second")
 	objects.put = func(ctx context.Context, key string) error {
@@ -129,7 +138,11 @@ func TestWorkerDeadlineAfterCommitDoesNotRetry(t *testing.T) {
 	t.Setenv(tempDirEnv, t.TempDir())
 	pool := testutil.Postgres(t)
 	repo := repository.New(pool, false)
-	objects := &deadlineStore{scanStore: scanStore{data: make(map[string]string)}}
+	objects := &deadlineStore{
+		scanStore: scanStore{
+			data: make(map[string]string),
+		},
+	}
 	file := queuePDF(t, repo, objects.data, cleanPDF)
 	objects.deleteObject = func(ctx context.Context, bucket, _ string) error {
 		if bucket == "q" {
@@ -157,9 +170,15 @@ func TestWorkerDeadlineClosesSlowRead(t *testing.T) {
 	t.Setenv(tempDirEnv, t.TempDir())
 	pool := testutil.Postgres(t)
 	repo := repository.New(pool, false)
-	objects := &deadlineStore{scanStore: scanStore{data: make(map[string]string)}}
+	objects := &deadlineStore{
+		scanStore: scanStore{
+			data: make(map[string]string),
+		},
+	}
 	file := queuePDF(t, repo, objects.data, cleanPDF)
-	body := &blockedBody{closed: make(chan struct{})}
+	body := &blockedBody{
+		closed: make(chan struct{}),
+	}
 	objects.getBody = func() io.ReadCloser { return body }
 	processor := deadlineProcessor(repo, objects, nil)
 	processor.config.AllowUnscannedLocal = true
@@ -178,7 +197,11 @@ func TestWorkerShutdownCancelsUpload(t *testing.T) {
 	t.Setenv(tempDirEnv, t.TempDir())
 	pool := testutil.Postgres(t)
 	repo := repository.New(pool, false)
-	objects := &deadlineStore{scanStore: scanStore{data: make(map[string]string)}}
+	objects := &deadlineStore{
+		scanStore: scanStore{
+			data: make(map[string]string),
+		},
+	}
 	file := queuePDF(t, repo, objects.data, cleanPDF)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
@@ -201,7 +224,11 @@ func TestWorkerDeadlineCannotRetryNewLease(t *testing.T) {
 	t.Setenv(tempDirEnv, t.TempDir())
 	pool := testutil.Postgres(t)
 	repo := repository.New(pool, false)
-	objects := &deadlineStore{scanStore: scanStore{data: make(map[string]string)}}
+	objects := &deadlineStore{
+		scanStore: scanStore{
+			data: make(map[string]string),
+		},
+	}
 	file := queuePDF(t, repo, objects.data, cleanPDF)
 	var replacement domain.Job
 	objects.put = func(ctx context.Context, _ string) error {
@@ -235,7 +262,11 @@ func TestWorkerDeadlinePurgeAndUploadCleanup(t *testing.T) {
 			t.Setenv(tempDirEnv, t.TempDir())
 			pool := testutil.Postgres(t)
 			repo := repository.New(pool, false)
-			objects := &deadlineStore{scanStore: scanStore{data: make(map[string]string)}}
+			objects := &deadlineStore{
+				scanStore: scanStore{
+					data: make(map[string]string),
+				},
+			}
 			processor := deadlineProcessor(repo, objects, nil)
 			var id string
 			if kind == purgeKind {
@@ -255,11 +286,29 @@ func TestWorkerDeadlinePurgeAndUploadCleanup(t *testing.T) {
 			} else {
 				id = uuid.NewString()
 				now := time.Now()
-				file := domain.File{ID: id, OwnerUserID: uuid.NewString(), Purpose: domain.PurposeAttachment,
-					Visibility: domain.VisibilityPrivate, OriginalName: "fixture", DeclaredContentType: "application/pdf",
-					SizeBytes: 1, ChecksumSHA256: "fixture", Status: domain.StatusPendingUpload, CreatedAt: now.Add(-3 * time.Hour), UpdatedAt: now.Add(-3 * time.Hour)}
-				session := domain.UploadSession{FileID: id, Mode: domain.UploadModeSingle, Bucket: "q", ObjectKey: "uploads/" + id,
-					ExpectedSize: 1, Checksum: "fixture", ContentType: file.DeclaredContentType, ExpiresAt: now.Add(-2 * time.Hour)}
+				file := domain.File{
+					ID:                  id,
+					OwnerUserID:         uuid.NewString(),
+					Purpose:             domain.PurposeAttachment,
+					Visibility:          domain.VisibilityPrivate,
+					OriginalName:        "fixture",
+					DeclaredContentType: "application/pdf",
+					SizeBytes:           1,
+					ChecksumSHA256:      "fixture",
+					Status:              domain.StatusPendingUpload,
+					CreatedAt:           now.Add(-3 * time.Hour),
+					UpdatedAt:           now.Add(-3 * time.Hour),
+				}
+				session := domain.UploadSession{
+					FileID:       id,
+					Mode:         domain.UploadModeSingle,
+					Bucket:       "q",
+					ObjectKey:    "uploads/" + id,
+					ExpectedSize: 1,
+					Checksum:     "fixture",
+					ContentType:  file.DeclaredContentType,
+					ExpiresAt:    now.Add(-2 * time.Hour),
+				}
 				if err := repo.CreateUpload(t.Context(), file, session, testutil.UploadQuota()); err != nil {
 					t.Error(err)
 
@@ -397,11 +446,29 @@ func TestWorkerDeadlineAllowsLargeArchive(t *testing.T) {
 	repo := repository.New(pool, false)
 	now := time.Now()
 	id := uuid.NewString()
-	file := domain.File{ID: id, OwnerUserID: uuid.NewString(), Purpose: domain.PurposeAttachment,
-		Visibility: domain.VisibilityPrivate, OriginalName: "fixture.zip", DeclaredContentType: zipContentType,
-		SizeBytes: size, ChecksumSHA256: fmt.Sprintf("%x", hash.Sum(nil)), Status: domain.StatusPendingUpload, CreatedAt: now, UpdatedAt: now}
-	session := domain.UploadSession{FileID: id, Mode: domain.UploadModeSingle, Bucket: "q", ObjectKey: id,
-		ExpectedSize: size, Checksum: file.ChecksumSHA256, ContentType: zipContentType, ExpiresAt: now.Add(time.Hour)}
+	file := domain.File{
+		ID:                  id,
+		OwnerUserID:         uuid.NewString(),
+		Purpose:             domain.PurposeAttachment,
+		Visibility:          domain.VisibilityPrivate,
+		OriginalName:        "fixture.zip",
+		DeclaredContentType: zipContentType,
+		SizeBytes:           size,
+		ChecksumSHA256:      fmt.Sprintf("%x", hash.Sum(nil)),
+		Status:              domain.StatusPendingUpload,
+		CreatedAt:           now,
+		UpdatedAt:           now,
+	}
+	session := domain.UploadSession{
+		FileID:       id,
+		Mode:         domain.UploadModeSingle,
+		Bucket:       "q",
+		ObjectKey:    id,
+		ExpectedSize: size,
+		Checksum:     file.ChecksumSHA256,
+		ContentType:  zipContentType,
+		ExpiresAt:    now.Add(time.Hour),
+	}
 	if err := repo.CreateUpload(t.Context(), file, session, testutil.UploadQuota()); err != nil {
 		t.Error(err)
 
@@ -412,7 +479,9 @@ func TestWorkerDeadlineAllowsLargeArchive(t *testing.T) {
 
 		return
 	}
-	objects := &archiveStore{size: size}
+	objects := &archiveStore{
+		size: size,
+	}
 	scanner := NewClamAV(deadlineScanServer(t, 1), 30*time.Second)
 	processor := NewProcessor(repo, objects, scanner, cfg, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if _, err := processor.runOne(t.Context()); err != nil {

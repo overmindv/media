@@ -51,7 +51,15 @@ func TestSmallImageGetsStrippedPreview(t *testing.T) {
 		t.Fatal(err)
 	}
 	objects := &previewStore{}
-	p := Processor{storage: objects, renderer: render.NewClient(socket), config: config.Config{S3: config.S3{MediaBucket: "media"}}}
+	p := Processor{
+		storage:  objects,
+		renderer: render.NewClient(socket),
+		config: config.Config{
+			S3: config.S3{
+				MediaBucket: "media",
+			},
+		},
+	}
 	prefix := domain.PublicVariantPrefix + "blob/"
 	variants, err := p.createVariants(t.Context(), source, "blob", prefix, 12, nil, nil)
 	if err != nil {
@@ -98,7 +106,10 @@ func TestRendererBatchRejectsInvalidWebPBeforeUpload(t *testing.T) {
 	t.Parallel()
 
 	objects := &previewStore{}
-	p := Processor{storage: objects, renderer: partialInvalidRenderer{}}
+	p := Processor{
+		storage:  objects,
+		renderer: partialInvalidRenderer{},
+	}
 	if _, err := p.createVariants(t.Context(), "", "blob", domain.PublicVariantPrefix+"blob/", 200, nil, nil); err == nil {
 		t.Fatal("invalid WebP was accepted")
 	}
@@ -131,14 +142,19 @@ func BenchmarkPreviewIsolation(b *testing.B) {
 		binary.BigEndian.PutUint32(input.Pix[i:], rng.Uint32())
 		input.Pix[i+3] = 255
 	}
-	if err := jpeg.Encode(file, input, &jpeg.Options{Quality: 95}); err != nil {
+	if err := jpeg.Encode(file, input, &jpeg.Options{
+		Quality: 95,
+	}); err != nil {
 		_ = file.Close()
 		b.Fatal(err)
 	}
 	if err := file.Close(); err != nil {
 		b.Fatal(err)
 	}
-	processor := Processor{storage: discardPreviews{}, renderer: render.NewClient(socket)}
+	processor := Processor{
+		storage:  discardPreviews{},
+		renderer: render.NewClient(socket),
+	}
 	b.Run("direct", func(b *testing.B) {
 		b.ReportAllocs()
 		for b.Loop() {
@@ -174,7 +190,9 @@ func BenchmarkPreviewIsolation(b *testing.B) {
 	})
 }
 
-type discardPreviews struct{ service.ObjectStorage }
+type discardPreviews struct {
+	service.ObjectStorage
+}
 
 func (discardPreviews) Put(_ context.Context, _, _, _ string, body io.Reader, _ int64) error {
 	_, err := io.Copy(io.Discard, body)

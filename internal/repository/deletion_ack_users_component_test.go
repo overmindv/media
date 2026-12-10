@@ -38,9 +38,19 @@ func TestAcknowledgementsWithLiveUsers(t *testing.T) {
 			VALUES($1,'media','failed','processing_failed')`, request); err != nil {
 			t.Fatal(err)
 		}
-		event := privacy.Deletion{EventID: request, EventType: "user.deleted.v1", SchemaVersion: 1,
-			AggregateID: user, AggregateVersion: 1, OccurredAt: time.Now().UTC(),
-			Payload: privacy.Payload{UserID: user, RequestID: request, Tombstone: true}}
+		event := privacy.Deletion{
+			EventID:          request,
+			EventType:        "user.deleted.v1",
+			SchemaVersion:    1,
+			AggregateID:      user,
+			AggregateVersion: 1,
+			OccurredAt:       time.Now().UTC(),
+			Payload: privacy.Payload{
+				UserID:    user,
+				RequestID: request,
+				Tombstone: true,
+			},
+		}
 		data, err := json.Marshal(event)
 		if err != nil {
 			t.Fatal(err)
@@ -76,7 +86,9 @@ func TestAcknowledgementsWithLiveUsers(t *testing.T) {
 		t.Fatal(err)
 	}
 	request.Header.Set("X-Privacy-Service-Token", token)
-	response, err := (&http.Client{Timeout: time.Second}).Do(request)
+	response, err := (&http.Client{
+		Timeout: time.Second,
+	}).Do(request)
 	if err != nil {
 		t.Fatal("Users fixture ledger transport unavailable")
 	}

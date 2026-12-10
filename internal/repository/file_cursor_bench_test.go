@@ -25,9 +25,18 @@ func BenchmarkFileListCursor(b *testing.B) {
 		status string
 		after  *domain.FilePosition
 	}{
-		{name: "first"},
-		{name: "deep", after: fileBenchmarkPosition(10001)},
-		{name: "rare_status_deep", status: "processing", after: fileBenchmarkPosition(10100)},
+		{
+			name: "first",
+		},
+		{
+			name:  "deep",
+			after: fileBenchmarkPosition(10001),
+		},
+		{
+			name:   "rare_status_deep",
+			status: "processing",
+			after:  fileBenchmarkPosition(10100),
+		},
 	} {
 		b.Run(fixture.name, func(b *testing.B) {
 			samples := make([]time.Duration, 0, 1024)
@@ -51,13 +60,25 @@ func BenchmarkFileListCursor(b *testing.B) {
 func BenchmarkFileListPlans(b *testing.B) {
 	repo, owner := filePageBenchmarkRepository(b)
 	for _, fixture := range []struct {
-		name, status string
-		offset       int
-		after        *domain.FilePosition
+		name   string
+		status string
+		offset int
+		after  *domain.FilePosition
 	}{
-		{name: "first"},
-		{name: "deep", offset: 90000, after: fileBenchmarkPosition(10001)},
-		{name: "rare_status_deep", status: "processing", offset: 900, after: fileBenchmarkPosition(10100)},
+		{
+			name: "first",
+		},
+		{
+			name:   "deep",
+			offset: 90000,
+			after:  fileBenchmarkPosition(10001),
+		},
+		{
+			name:   "rare_status_deep",
+			status: "processing",
+			offset: 900,
+			after:  fileBenchmarkPosition(10100),
+		},
 	} {
 		// Старый запрос сохранен для сравнения планов до OVM-372.
 		old := selectFile().WHERE(pg.AND(files.OwnerUserID.EQ(uuidParam(owner)), files.DeletedAt.IS_NULL(),
@@ -68,9 +89,18 @@ func BenchmarkFileListPlans(b *testing.B) {
 			name      string
 			statement pg.SelectStatement
 		}{
-			{name: "baseline", statement: old},
-			{name: "offset", statement: fileListStatement(fileListCondition(owner, fixture.status), 20).OFFSET(int64(fixture.offset))},
-			{name: "cursor", statement: fileCursorStatement(owner, fixture.status, 20, fixture.after)},
+			{
+				name:      "baseline",
+				statement: old,
+			},
+			{
+				name:      "offset",
+				statement: fileListStatement(fileListCondition(owner, fixture.status), 20).OFFSET(int64(fixture.offset)),
+			},
+			{
+				name:      "cursor",
+				statement: fileCursorStatement(owner, fixture.status, 20, fixture.after),
+			},
 		} {
 			sql, args := entry.statement.Sql()
 			rows, err := repo.pool.Query(b.Context(), "EXPLAIN (ANALYZE, BUFFERS, SETTINGS) "+sql, args...)

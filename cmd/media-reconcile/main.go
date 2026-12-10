@@ -98,7 +98,10 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) error {
 		return fmt.Errorf("connect inventory database")
 	}
 	defer func() { _ = conn.Close(ctx) }()
-	tx, err := conn.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	tx, err := conn.BeginTx(ctx, pgx.TxOptions{
+		IsoLevel:   pgx.RepeatableRead,
+		AccessMode: pgx.ReadOnly,
+	})
 	if err != nil {
 		return fmt.Errorf("start read-only inventory snapshot: %w", err)
 	}
@@ -113,7 +116,11 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) error {
 	}
 	encoder := json.NewEncoder(out)
 	summary, err := inventory.Compare(ctx, metadata, s3.InventoryPages(*bucket, prefix), inventory.Options{
-		Prefix: prefix, After: *after, PageSize: *pageSize, MaxEntries: *maxEntries, Cutoff: asOf.Add(-*grace),
+		Prefix:     prefix,
+		After:      *after,
+		PageSize:   *pageSize,
+		MaxEntries: *maxEntries,
+		Cutoff:     asOf.Add(-*grace),
 	}, func(item inventory.Finding) error {
 		return encoder.Encode(item)
 	})
@@ -125,7 +132,11 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) error {
 		inventory.Summary
 		Scope string    `json:"scope"`
 		AsOf  time.Time `json:"as_of"`
-	}{Summary: summary, Scope: *scope, AsOf: asOf})
+	}{
+		Summary: summary,
+		Scope:   *scope,
+		AsOf:    asOf,
+	})
 }
 
 func storageConfig() (config.S3, error) {
@@ -145,5 +156,12 @@ func storageConfig() (config.S3, error) {
 		region = "us-east-1"
 	}
 
-	return config.S3{Region: region, Endpoint: endpoint, PublicEndpoint: endpoint, PathStyle: true, AccessKey: access, SecretKey: secret}, nil
+	return config.S3{
+		Region:         region,
+		Endpoint:       endpoint,
+		PublicEndpoint: endpoint,
+		PathStyle:      true,
+		AccessKey:      access,
+		SecretKey:      secret,
+	}, nil
 }

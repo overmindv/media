@@ -37,7 +37,12 @@ func (f acknowledgementTransport) RoundTrip(r *http.Request) (*http.Response, er
 
 func TestAcknowledgementDeadlines(t *testing.T) {
 	t.Parallel()
-	store := &acknowledgementFixture{batch: []Acknowledgement{{RequestID: uuid.NewString(), State: statePolicyPending}}}
+	store := &acknowledgementFixture{
+		batch: []Acknowledgement{{
+			RequestID: uuid.NewString(),
+			State:     statePolicyPending,
+		}},
+	}
 	client, err := NewClient("https://users.example.test", testToken, false)
 	if err != nil {
 		t.Fatal(err)
@@ -48,7 +53,10 @@ func TestAcknowledgementDeadlines(t *testing.T) {
 			t.Error("HTTP deadline missing or exceeds 2 seconds", left)
 		}
 
-		return &http.Response{StatusCode: http.StatusNoContent, Body: http.NoBody}, nil
+		return &http.Response{
+			StatusCode: http.StatusNoContent,
+			Body:       http.NoBody,
+		}, nil
 	})
 	if err := DeliverAcknowledgements(t.Context(), client, store); err != nil {
 		t.Fatal(err)
@@ -74,7 +82,10 @@ func TestAcknowledgementFailureDoesNotStopBatch(t *testing.T) {
 	t.Parallel()
 	store := &acknowledgementFixture{}
 	for range AcknowledgementBatch {
-		store.batch = append(store.batch, Acknowledgement{RequestID: uuid.NewString(), State: statePolicyPending})
+		store.batch = append(store.batch, Acknowledgement{
+			RequestID: uuid.NewString(),
+			State:     statePolicyPending,
+		})
 	}
 	failedPath := "/internal/privacy/deletions/" + store.batch[0].RequestID + "/ack"
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -100,7 +111,10 @@ func TestAcknowledgementCancellationBoundsWorkers(t *testing.T) {
 	t.Parallel()
 	store := &acknowledgementFixture{}
 	for range AcknowledgementBatch {
-		store.batch = append(store.batch, Acknowledgement{RequestID: uuid.NewString(), State: statePolicyPending})
+		store.batch = append(store.batch, Acknowledgement{
+			RequestID: uuid.NewString(),
+			State:     statePolicyPending,
+		})
 	}
 	var mu sync.Mutex
 	active, peak := 0, 0

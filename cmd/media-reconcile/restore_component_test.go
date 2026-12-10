@@ -48,8 +48,12 @@ func TestReportRestoredDatabaseAgainstOldBucket(t *testing.T) {
 		t.Fatal(err)
 	}
 	seed, storageErr := storage.NewS3(ctx, config.S3{
-		Endpoint: endpoint, PublicEndpoint: endpoint, Region: "us-east-1", PathStyle: true,
-		AccessKey: os.Getenv("DELIVERY_TEST_S3_ACCESS_KEY"), SecretKey: os.Getenv("DELIVERY_TEST_S3_SECRET_KEY"),
+		Endpoint:       endpoint,
+		PublicEndpoint: endpoint,
+		Region:         "us-east-1",
+		PathStyle:      true,
+		AccessKey:      os.Getenv("DELIVERY_TEST_S3_ACCESS_KEY"),
+		SecretKey:      os.Getenv("DELIVERY_TEST_S3_SECRET_KEY"),
 	})
 	if storageErr != nil {
 		t.Fatal(storageErr)
@@ -114,7 +118,10 @@ func TestReportRestoredDatabaseAgainstOldBucket(t *testing.T) {
 	if err := run(ctx, []string{"--scope", "verified-variants", "--page-size", "1", "--grace", "1s"}, &out, io.Discard); err != nil {
 		t.Fatal(err)
 	}
-	var variant struct{ Kind, Key string }
+	var variant struct {
+		Kind string
+		Key  string
+	}
 	if err := json.NewDecoder(&out).Decode(&variant); err != nil || variant.Kind != "orphan" || variant.Key != preview {
 		t.Error("verified WebP did not appear in the report", variant, err)
 	}

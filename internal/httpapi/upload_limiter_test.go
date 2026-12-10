@@ -212,7 +212,10 @@ func TestUploadLimiterSaturationReturns429(t *testing.T) {
 	for _, key := range []string{"new-user", "known-user", strings.Repeat("x", uploadLimiterKeyBytes+1)} {
 		limiter, _ := testUploadLimiter(1, 1)
 		limiter.Allow("known-user")
-		handler := &Handler{limiter: limiter, serviceTokens: map[string]string{serviceGateway: "fixture"}}
+		handler := &Handler{
+			limiter:       limiter,
+			serviceTokens: map[string]string{serviceGateway: "fixture"},
+		}
 		route := handler.internalAuth(handler.gatewayOnly(http.HandlerFunc(handler.createUpload)))
 		request := httptest.NewRequest(http.MethodPost, "/v1/uploads", strings.NewReader("invalid body"))
 		request.Header.Set(userIDHeader, key)

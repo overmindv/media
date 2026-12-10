@@ -26,7 +26,10 @@ type Postgres struct {
 
 // New создаёт PostgreSQL repository Media.
 func New(pool *pgxpool.Pool, allowUnscannedLocal bool) *Postgres {
-	return &Postgres{pool: pool, allowUnscannedLocal: allowUnscannedLocal}
+	return &Postgres{
+		pool:                pool,
+		allowUnscannedLocal: allowUnscannedLocal,
+	}
 }
 
 func NewWithDeletionSync(pool *pgxpool.Pool, allowUnscannedLocal bool) *Postgres {
@@ -273,7 +276,7 @@ func (r *Postgres) GetObjectKey(ctx context.Context, fileID, variant string) (st
 	return key, nil
 }
 
-// CompleteUpload locks the file until the bounded storage check and the state transition finish.
+// CompleteUpload удерживает блокировку файла до завершения проверки объекта и смены статуса.
 func (r *Postgres) CompleteUpload(ctx context.Context, fileID string, verify func(context.Context, domain.UploadSession) (string, error)) (domain.File, error) {
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {
@@ -345,7 +348,11 @@ func (r *Postgres) ListFiles(ctx context.Context, ownerID, status string, limit,
 		return domain.FileList{}, err
 	}
 
-	return domain.FileList{Items: items, Limit: limit, Offset: offset}, nil
+	return domain.FileList{
+		Items:  items,
+		Limit:  limit,
+		Offset: offset,
+	}, nil
 }
 
 // SoftDeleteFile помечает файл удалённым и создаёт idempotent GC job/outbox.

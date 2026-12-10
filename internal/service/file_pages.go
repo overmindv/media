@@ -31,14 +31,20 @@ func (s *Service) ListFilesPage(ctx context.Context, actor domain.Actor, status 
 	if err != nil {
 		return domain.FilePage{}, fmt.Errorf("получить страницу файлов: %w", err)
 	}
-	page := domain.FilePage{Items: items, Limit: limit}
+	page := domain.FilePage{
+		Items: items,
+		Limit: limit,
+	}
 	if page.Items == nil {
 		page.Items = []domain.File{}
 	}
 	if len(items) > limit {
 		page.Items = items[:limit]
 		last := page.Items[limit-1]
-		page.NextCursor, err = encodeFileCursor(domain.FilePosition{ID: last.ID, CreatedAt: last.CreatedAt}, scope)
+		page.NextCursor, err = encodeFileCursor(domain.FilePosition{
+			ID:        last.ID,
+			CreatedAt: last.CreatedAt,
+		}, scope)
 		if err != nil {
 			return domain.FilePage{}, fmt.Errorf("создать cursor страницы файлов: %w", err)
 		}

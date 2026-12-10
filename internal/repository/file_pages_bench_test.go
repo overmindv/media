@@ -59,9 +59,18 @@ func BenchmarkFileListOffset(b *testing.B) {
 		status string
 		offset int
 	}{
-		{name: "first"},
-		{name: "deep", offset: 90000},
-		{name: "rare_status_deep", status: "processing", offset: 900},
+		{
+			name: "first",
+		},
+		{
+			name:   "deep",
+			offset: 90000,
+		},
+		{
+			name:   "rare_status_deep",
+			status: "processing",
+			offset: 900,
+		},
 	} {
 		b.Run(fixture.name, func(b *testing.B) {
 			samples := make([]time.Duration, 0, 1024)
@@ -90,13 +99,27 @@ func BenchmarkFileListCreateUpload(b *testing.B) {
 		now := time.Now().UTC()
 		id := uuid.NewString()
 		file := domain.File{
-			ID: id, OwnerUserID: owner, Purpose: domain.PurposeAttachment,
-			Visibility: domain.VisibilityPrivate, OriginalName: "fixture.dat", DeclaredContentType: "application/octet-stream",
-			SizeBytes: 1, ChecksumSHA256: "fixture", Status: domain.StatusPendingUpload, CreatedAt: now, UpdatedAt: now,
+			ID:                  id,
+			OwnerUserID:         owner,
+			Purpose:             domain.PurposeAttachment,
+			Visibility:          domain.VisibilityPrivate,
+			OriginalName:        "fixture.dat",
+			DeclaredContentType: "application/octet-stream",
+			SizeBytes:           1,
+			ChecksumSHA256:      "fixture",
+			Status:              domain.StatusPendingUpload,
+			CreatedAt:           now,
+			UpdatedAt:           now,
 		}
 		session := domain.UploadSession{
-			FileID: id, Mode: domain.UploadModeSingle, Bucket: "media-quarantine", ObjectKey: "uploads/" + id,
-			ExpectedSize: 1, Checksum: file.ChecksumSHA256, ContentType: file.DeclaredContentType, ExpiresAt: now.Add(time.Hour),
+			FileID:       id,
+			Mode:         domain.UploadModeSingle,
+			Bucket:       "media-quarantine",
+			ObjectKey:    "uploads/" + id,
+			ExpectedSize: 1,
+			Checksum:     file.ChecksumSHA256,
+			ContentType:  file.DeclaredContentType,
+			ExpiresAt:    now.Add(time.Hour),
 		}
 		started := time.Now()
 		if err := repo.CreateUpload(b.Context(), file, session, testutil.UploadQuota()); err != nil {

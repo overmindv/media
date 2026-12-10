@@ -20,7 +20,10 @@ func TestConcurrentIntentsCannotOversubscribeQuota(t *testing.T) {
 	repo := componentRepository(t)
 	owner := uuid.NewString()
 	file, session := uploadFixture()
-	quota := domain.UploadQuota{MaxBytes: file.SizeBytes, MaxMultipartSessions: 4}
+	quota := domain.UploadQuota{
+		MaxBytes:             file.SizeBytes,
+		MaxMultipartSessions: 4,
+	}
 	start := make(chan struct{})
 	results := make(chan error, 2)
 	for _, worker := range []*Postgres{repo, New(repo.pool, false)} {
@@ -51,7 +54,10 @@ func TestConcurrentIntentsCannotOversubscribeQuota(t *testing.T) {
 func TestMultipartSlotsReleaseOnExpiryAndFailure(t *testing.T) {
 	repo := componentRepository(t)
 	owner := uuid.NewString()
-	quota := domain.UploadQuota{MaxBytes: 4096, MaxMultipartSessions: 1}
+	quota := domain.UploadQuota{
+		MaxBytes:             4096,
+		MaxMultipartSessions: 1,
+	}
 	file, session := quotaUpload(owner, domain.UploadModeMultipart)
 	if err := repo.CreateUpload(t.Context(), file, session, quota); err != nil {
 		t.Fatal(err)
@@ -169,7 +175,10 @@ func TestQuotaMigrationCountsExistingFiles(t *testing.T) {
 	repo := New(pool, false)
 	checkUsed(t, repo, owner, 1280)
 	file, session := quotaUpload(owner, domain.UploadModeMultipart)
-	requireQuotaError(t, repo.CreateUpload(ctx, file, session, domain.UploadQuota{MaxBytes: 4096, MaxMultipartSessions: 1}), apperror.UploadLimitReached)
+	requireQuotaError(t, repo.CreateUpload(ctx, file, session, domain.UploadQuota{
+		MaxBytes:             4096,
+		MaxMultipartSessions: 1,
+	}), apperror.UploadLimitReached)
 	failed, err := repo.GetFile(ctx, failedID)
 	if err != nil || failed.Status != domain.StatusRejected {
 		t.Error("legacy failure still owns quota", failed.Status, err)
@@ -180,7 +189,10 @@ func TestQuotaMigrationCountsExistingFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	checkUsed(t, repo, owner, 1280)
-	if err := repo.CreateUpload(ctx, file, session, domain.UploadQuota{MaxBytes: 4096, MaxMultipartSessions: 1}); err != nil {
+	if err := repo.CreateUpload(ctx, file, session, domain.UploadQuota{
+		MaxBytes:             4096,
+		MaxMultipartSessions: 1,
+	}); err != nil {
 		t.Error("completed multipart did not release its slot", err)
 	}
 }

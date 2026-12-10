@@ -39,10 +39,14 @@ func NewClient(address, token string, allowHTTP bool) (*Client, error) {
 	}
 
 	return &Client{
-		base: strings.TrimSuffix(address, "/"), token: token,
-		http: &http.Client{Timeout: 5 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error {
-			return http.ErrUseLastResponse
-		}},
+		base:  strings.TrimSuffix(address, "/"),
+		token: token,
+		http: &http.Client{
+			Timeout: 5 * time.Second,
+			CheckRedirect: func(*http.Request, []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
+		},
 	}, nil
 }
 
@@ -90,7 +94,9 @@ func (c *Client) Acknowledge(ctx context.Context, requestID, state string) error
 	body := struct {
 		State     string `json:"state"`
 		ErrorCode string `json:"error_code,omitempty"`
-	}{State: state}
+	}{
+		State: state,
+	}
 	if state == statePolicyPending {
 		body.State, body.ErrorCode = stateFailed, statePolicyPending
 	}

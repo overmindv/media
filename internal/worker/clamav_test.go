@@ -19,15 +19,39 @@ func TestClamAVVerdicts(t *testing.T) {
 
 	payload := strings.Repeat("harmless content\n", 5000)
 	for _, tc := range []struct {
-		name, response string
-		clean, missing bool
+		name     string
+		response string
+		clean    bool
+		missing  bool
 	}{
-		{name: "clean", response: "stream: OK\x00", clean: true},
-		{name: "match", response: "stream: TestSignature FOUND\x00"},
-		{name: "partial scan", response: "stream: Heuristics.Limits.Exceeded FOUND\x00"},
-		{name: "error ending in OK", response: "stream: ERROR OK\x00", missing: true},
-		{name: "truncated", response: "stream: OK", missing: true},
-		{name: "oversized", response: strings.Repeat("X", 4096) + "\x00", missing: true},
+		{
+			name:     "clean",
+			response: "stream: OK\x00",
+			clean:    true,
+		},
+		{
+			name:     "match",
+			response: "stream: TestSignature FOUND\x00",
+		},
+		{
+			name:     "partial scan",
+			response: "stream: Heuristics.Limits.Exceeded FOUND\x00",
+		},
+		{
+			name:     "error ending in OK",
+			response: "stream: ERROR OK\x00",
+			missing:  true,
+		},
+		{
+			name:     "truncated",
+			response: "stream: OK",
+			missing:  true,
+		},
+		{
+			name:     "oversized",
+			response: strings.Repeat("X", 4096) + "\x00",
+			missing:  true,
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

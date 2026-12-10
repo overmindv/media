@@ -14,19 +14,27 @@ import (
 func TestDownloadACL(t *testing.T) {
 	t.Parallel()
 
-	owner := domain.Actor{UserID: "owner"}
-	other := domain.Actor{UserID: "other"}
-	admin := domain.Actor{UserID: "admin", Roles: []string{"admin"}}
+	owner := domain.Actor{
+		UserID: "owner",
+	}
+	other := domain.Actor{
+		UserID: "other",
+	}
+	admin := domain.Actor{
+		UserID: "admin",
+		Roles:  []string{"admin"},
+	}
 	anonymous := domain.Actor{}
 	for _, tc := range []struct {
-		name         string
-		purpose      domain.Purpose
-		visibility   domain.Visibility
-		status       domain.Status
-		variant      string
-		actor        domain.Actor
-		wantHTTP     int
-		sign, attach bool
+		name       string
+		purpose    domain.Purpose
+		visibility domain.Visibility
+		status     domain.Status
+		variant    string
+		actor      domain.Actor
+		wantHTTP   int
+		sign       bool
+		attach     bool
 	}{
 		{"public anonymous original", domain.PurposeAvatar, domain.VisibilityPublic, domain.StatusReady, "", anonymous, 403, false, false},
 		{"public other original", domain.PurposeAvatar, domain.VisibilityPublic, domain.StatusReady, "original", other, 403, false, false},
@@ -49,7 +57,13 @@ func TestDownloadACL(t *testing.T) {
 				prefix = domain.PublicVariantPrefix
 			}
 			repo := &fakeRepository{
-				file:       domain.File{ID: "file", OwnerUserID: owner.UserID, Purpose: tc.purpose, Visibility: tc.visibility, Status: tc.status},
+				file: domain.File{
+					ID:          "file",
+					OwnerUserID: owner.UserID,
+					Purpose:     tc.purpose,
+					Visibility:  tc.visibility,
+					Status:      tc.status,
+				},
 				objectKeys: map[string]string{"w128": prefix + "file/w128.webp"},
 			}
 			objects := &fakeStorage{}
@@ -87,9 +101,14 @@ func TestDownloadACL(t *testing.T) {
 func TestMetadataDoesNotPublishOriginal(t *testing.T) {
 	t.Parallel()
 
-	repo := &fakeRepository{file: domain.File{
-		ID: "file", Purpose: domain.PurposeAvatar, Visibility: domain.VisibilityPublic, Status: domain.StatusReady,
-	}}
+	repo := &fakeRepository{
+		file: domain.File{
+			ID:         "file",
+			Purpose:    domain.PurposeAvatar,
+			Visibility: domain.VisibilityPublic,
+			Status:     domain.StatusReady,
+		},
+	}
 	media := New(repo, &fakeStorage{}, testConfig())
 	file, err := media.GetFile(context.Background(), "file", domain.Actor{})
 	if err != nil || file.PublicURL != "" || repo.objectKeyCalls != 0 {
