@@ -91,7 +91,9 @@ func TestComponentMigrationDeadline(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 150*time.Millisecond)
 	defer cancel()
 	source := fstest.MapFS{
-		"999999999999_deadline.sql": {Data: []byte("-- +goose Up\nSELECT pg_sleep(30);\nCREATE TABLE deadline_should_not_exist(id int);\n")},
+		"999999999999_deadline.sql": {
+			Data: []byte("-- +goose Up\nSELECT pg_sleep(30);\nCREATE TABLE deadline_should_not_exist(id int);\n"),
+		},
 	}
 	started := time.Now()
 	err := migrateComponent(ctx, pool.Config().ConnConfig, source)

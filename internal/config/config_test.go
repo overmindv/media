@@ -89,14 +89,40 @@ func TestWorkerBatchPolicy(t *testing.T) {
 func TestLocalScanBypass(t *testing.T) {
 	t.Setenv("MEDIA_INTERNAL_TOKEN", "test-token")
 	for _, tc := range []struct {
-		name, env, flag string
-		want, wantError bool
+		name      string
+		env       string
+		flag      string
+		want      bool
+		wantError bool
 	}{
-		{name: "strict by default in local", env: "local", flag: "false"},
-		{name: "explicit local bypass", env: "local", flag: "true", want: true},
-		{name: "production cannot bypass", env: "production", flag: "true", wantError: true},
-		{name: "environment is required", flag: "true", wantError: true},
-		{name: "typo fails startup", env: "local", flag: "tru", wantError: true},
+		{
+			name: "strict by default in local",
+			env:  "local",
+			flag: "false",
+		},
+		{
+			name: "explicit local bypass",
+			env:  "local",
+			flag: "true",
+			want: true,
+		},
+		{
+			name:      "production cannot bypass",
+			env:       "production",
+			flag:      "true",
+			wantError: true,
+		},
+		{
+			name:      "environment is required",
+			flag:      "true",
+			wantError: true,
+		},
+		{
+			name:      "typo fails startup",
+			env:       "local",
+			flag:      "tru",
+			wantError: true,
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("ENV", tc.env)

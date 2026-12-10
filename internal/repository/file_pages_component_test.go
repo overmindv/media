@@ -51,7 +51,10 @@ func TestFileCursorRepositoryCurrentVisibility(t *testing.T) {
 	if err != nil || len(legacy.Items) != 2 || legacy.Items[0].ID != id(6) || legacy.Items[1].ID != id(5) {
 		t.Fatal(legacy, err)
 	}
-	after := &domain.FilePosition{ID: first[1].ID, CreatedAt: first[1].CreatedAt}
+	after := &domain.FilePosition{
+		ID:        first[1].ID,
+		CreatedAt: first[1].CreatedAt,
+	}
 	for _, index := range []int{5, 6} {
 		if err = repo.SoftDeleteFile(t.Context(), id(index), time.Now().Add(time.Hour)); err != nil {
 			t.Fatal(err)
@@ -65,7 +68,10 @@ func TestFileCursorRepositoryCurrentVisibility(t *testing.T) {
 	if err != nil || len(next) != 3 || next[0].ID != id(3) || next[1].ID != id(2) || next[2].ID != id(1) {
 		t.Fatal(next, err)
 	}
-	last, err := repo.ListFilesPage(t.Context(), owner, "ready", 2, &domain.FilePosition{ID: next[1].ID, CreatedAt: next[1].CreatedAt})
+	last, err := repo.ListFilesPage(t.Context(), owner, "ready", 2, &domain.FilePosition{
+		ID:        next[1].ID,
+		CreatedAt: next[1].CreatedAt,
+	})
 	if err != nil || len(last) != 1 || last[0].ID != id(1) {
 		t.Fatal(last, err)
 	}
@@ -156,16 +162,42 @@ func TestFileCursorMigrationRecovery(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
 	for _, fixture := range []struct {
-		name, columns, table, predicate string
-		version                         int64
-		serverTimeout                   bool
+		name          string
+		columns       string
+		table         string
+		predicate     string
+		version       int64
+		serverTimeout bool
 	}{
-		{name: "idx_files_owner_created_id", columns: "owner_user_id, created_at DESC, id DESC", table: "files", predicate: "deleted_at IS NULL", version: 202612060001},
-		{name: "idx_files_owner_status_cursor", columns: "owner_user_id, status, created_at DESC, id DESC", table: "files", predicate: "deleted_at IS NULL", version: 202612060002},
-		{name: "media_deletion_ack_due", columns: "ack_next_attempt_at, user_id", table: "media_deleted_owners", version: 202612060004,
-			predicate: "processed_at IS NOT NULL AND (ack_delivered_state IS NULL OR ack_delivered_state <> ack_target_state)"},
-		{name: "media_deletion_ack_due", columns: "ack_next_attempt_at, user_id", table: "media_deleted_owners", version: 202612060004, serverTimeout: true,
-			predicate: "processed_at IS NOT NULL AND (ack_delivered_state IS NULL OR ack_delivered_state <> ack_target_state)"},
+		{
+			name:      "idx_files_owner_created_id",
+			columns:   "owner_user_id, created_at DESC, id DESC",
+			table:     "files",
+			predicate: "deleted_at IS NULL",
+			version:   202612060001,
+		},
+		{
+			name:      "idx_files_owner_status_cursor",
+			columns:   "owner_user_id, status, created_at DESC, id DESC",
+			table:     "files",
+			predicate: "deleted_at IS NULL",
+			version:   202612060002,
+		},
+		{
+			name:      "media_deletion_ack_due",
+			columns:   "ack_next_attempt_at, user_id",
+			table:     "media_deleted_owners",
+			version:   202612060004,
+			predicate: "processed_at IS NOT NULL AND (ack_delivered_state IS NULL OR ack_delivered_state <> ack_target_state)",
+		},
+		{
+			name:          "media_deletion_ack_due",
+			columns:       "ack_next_attempt_at, user_id",
+			table:         "media_deleted_owners",
+			version:       202612060004,
+			serverTimeout: true,
+			predicate:     "processed_at IS NOT NULL AND (ack_delivered_state IS NULL OR ack_delivered_state <> ack_target_state)",
+		},
 	} {
 		// Имена и SQL ниже фиксированы тестом, search_path содержит только его схему.
 		if _, err := pool.Exec(ctx, "DROP INDEX CONCURRENTLY "+fixture.name); err != nil {

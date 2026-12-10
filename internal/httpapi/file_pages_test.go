@@ -18,18 +18,78 @@ const missingFilePageIdentity = "none"
 func TestFilePagesRejectInvalidRequestsBeforeRepository(t *testing.T) {
 	t.Parallel()
 	for _, fixture := range []struct {
-		query, actor, caller string
-		want                 int
+		query  string
+		actor  string
+		caller string
+		want   int
 	}{
-		{query: "cursor=&offset=0", want: 400}, {query: "cursor=&cursor=", want: 400},
-		{query: "cursor=&limit=2&limit=2", want: 400}, {query: "cursor=&status=ready&status=ready", want: 400},
-		{query: "cursor=&limit=0", want: 400}, {query: "cursor=&limit=101", want: 400},
-		{query: "cursor=&limit=", want: 400}, {query: "cursor=&limit=no", want: 400},
-		{query: "cursor=&limit=9223372036854775808", want: 400}, {query: "cursor=&status=invalid", want: 400},
-		{query: "cursor=invalid", want: 400}, {query: "cursor=" + strings.Repeat("a", 513), want: 400},
-		{query: "cursor=%QQ", want: 400}, {query: "cursor=;limit=2", want: 400},
-		{query: "cursor=", actor: missingFilePageIdentity, want: 403}, {query: "cursor=", actor: "invalid", want: 403},
-		{query: "cursor=", caller: serviceUsers, want: 403}, {query: "cursor=", caller: missingFilePageIdentity, want: 403},
+		{
+			query: "cursor=&offset=0",
+			want:  400,
+		}, {
+			query: "cursor=&cursor=",
+			want:  400,
+		},
+		{
+			query: "cursor=&limit=2&limit=2",
+			want:  400,
+		}, {
+			query: "cursor=&status=ready&status=ready",
+			want:  400,
+		},
+		{
+			query: "cursor=&limit=0",
+			want:  400,
+		}, {
+			query: "cursor=&limit=101",
+			want:  400,
+		},
+		{
+			query: "cursor=&limit=",
+			want:  400,
+		}, {
+			query: "cursor=&limit=no",
+			want:  400,
+		},
+		{
+			query: "cursor=&limit=9223372036854775808",
+			want:  400,
+		}, {
+			query: "cursor=&status=invalid",
+			want:  400,
+		},
+		{
+			query: "cursor=invalid",
+			want:  400,
+		}, {
+			query: "cursor=" + strings.Repeat("a", 513),
+			want:  400,
+		},
+		{
+			query: "cursor=%QQ",
+			want:  400,
+		}, {
+			query: "cursor=;limit=2",
+			want:  400,
+		},
+		{
+			query: "cursor=",
+			actor: missingFilePageIdentity,
+			want:  403,
+		}, {
+			query: "cursor=",
+			actor: "invalid",
+			want:  403,
+		},
+		{
+			query:  "cursor=",
+			caller: serviceUsers,
+			want:   403,
+		}, {
+			query:  "cursor=",
+			caller: missingFilePageIdentity,
+			want:   403,
+		},
 	} {
 		t.Run(fixture.query+fixture.actor+fixture.caller, func(t *testing.T) {
 			t.Parallel()

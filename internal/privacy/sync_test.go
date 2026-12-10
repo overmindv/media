@@ -42,7 +42,11 @@ func TestSyncDoesNotSkipIncompleteLedger(t *testing.T) {
 	t.Parallel()
 	store := &ledgerFixture{}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		if err := json.NewEncoder(w).Encode(Page{Watermark: 2, NextAfter: 1, Events: []Deletion{deletion()}}); err != nil {
+		if err := json.NewEncoder(w).Encode(Page{
+			Watermark: 2,
+			NextAfter: 1,
+			Events:    []Deletion{deletion()},
+		}); err != nil {
 			t.Error(err)
 		}
 	}))

@@ -17,10 +17,17 @@ var testToken = strings.Repeat("fixture-", 4)
 
 func deletion() Deletion {
 	return Deletion{
-		EventID: "6e3ec8c1-f092-4fe7-8501-c9573f6b7412", EventType: "user.deleted.v1", SchemaVersion: 1,
-		AggregateID: "dd78b54d-98e9-4ebe-b353-52e6f427d435", AggregateVersion: 2,
-		OccurredAt: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC),
-		Payload:    Payload{UserID: "dd78b54d-98e9-4ebe-b353-52e6f427d435", RequestID: "6e3ec8c1-f092-4fe7-8501-c9573f6b7412", Tombstone: true},
+		EventID:          "6e3ec8c1-f092-4fe7-8501-c9573f6b7412",
+		EventType:        "user.deleted.v1",
+		SchemaVersion:    1,
+		AggregateID:      "dd78b54d-98e9-4ebe-b353-52e6f427d435",
+		AggregateVersion: 2,
+		OccurredAt:       time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC),
+		Payload: Payload{
+			UserID:    "dd78b54d-98e9-4ebe-b353-52e6f427d435",
+			RequestID: "6e3ec8c1-f092-4fe7-8501-c9573f6b7412",
+			Tombstone: true,
+		},
 	}
 }
 
@@ -34,7 +41,11 @@ func TestFetchDeletionLedgerWithStableWatermark(t *testing.T) {
 			t.Error("invalid deletion ledger request")
 		}
 		w.Header().Set("Content-Type", "application/json")
-		if err := json.NewEncoder(w).Encode(Page{Watermark: 8, NextAfter: 8, Events: []Deletion{deletion()}}); err != nil {
+		if err := json.NewEncoder(w).Encode(Page{
+			Watermark: 8,
+			NextAfter: 8,
+			Events:    []Deletion{deletion()},
+		}); err != nil {
 			t.Error(err)
 		}
 	}))
@@ -57,23 +68,64 @@ func TestInvalidDeletionPagesFailClosed(t *testing.T) {
 		watermark int64
 		change    func(*Page)
 	}{
-		{name: "watermark changed", change: func(p *Page) { p.Watermark++ }},
-		{name: "cursor jumped", change: func(p *Page) { p.NextAfter = 9 }},
-		{name: "cursor did not move", change: func(p *Page) { p.NextAfter = 7 }},
-		{name: "empty page skipped deletion", change: func(p *Page) { p.Events = nil }},
-		{name: "wrong event", change: func(p *Page) { p.Events[0].EventType = "user.updated.v1" }},
-		{name: "wrong schema", change: func(p *Page) { p.Events[0].SchemaVersion = 2 }},
-		{name: "wrong subject", change: func(p *Page) { p.Events[0].Payload.UserID = p.Events[0].EventID }},
-		{name: "wrong request", change: func(p *Page) { p.Events[0].Payload.RequestID = p.Events[0].AggregateID }},
-		{name: "no tombstone", change: func(p *Page) { p.Events[0].Payload.Tombstone = false }},
-		{name: "no time", change: func(p *Page) { p.Events[0].OccurredAt = time.Time{} }},
-		{name: "no version", change: func(p *Page) { p.Events[0].AggregateVersion = 0 }},
-		{name: "duplicate", watermark: 9, change: func(p *Page) { p.Watermark, p.NextAfter = 9, 9; p.Events = append(p.Events, p.Events[0]) }},
+		{
+			name:   "watermark changed",
+			change: func(p *Page) { p.Watermark++ },
+		},
+		{
+			name:   "cursor jumped",
+			change: func(p *Page) { p.NextAfter = 9 },
+		},
+		{
+			name:   "cursor did not move",
+			change: func(p *Page) { p.NextAfter = 7 },
+		},
+		{
+			name:   "empty page skipped deletion",
+			change: func(p *Page) { p.Events = nil },
+		},
+		{
+			name:   "wrong event",
+			change: func(p *Page) { p.Events[0].EventType = "user.updated.v1" },
+		},
+		{
+			name:   "wrong schema",
+			change: func(p *Page) { p.Events[0].SchemaVersion = 2 },
+		},
+		{
+			name:   "wrong subject",
+			change: func(p *Page) { p.Events[0].Payload.UserID = p.Events[0].EventID },
+		},
+		{
+			name:   "wrong request",
+			change: func(p *Page) { p.Events[0].Payload.RequestID = p.Events[0].AggregateID },
+		},
+		{
+			name:   "no tombstone",
+			change: func(p *Page) { p.Events[0].Payload.Tombstone = false },
+		},
+		{
+			name:   "no time",
+			change: func(p *Page) { p.Events[0].OccurredAt = time.Time{} },
+		},
+		{
+			name:   "no version",
+			change: func(p *Page) { p.Events[0].AggregateVersion = 0 },
+		},
+		{
+			name:      "duplicate",
+			watermark: 9,
+			change:    func(p *Page) { p.Watermark, p.NextAfter = 9, 9; p.Events = append(p.Events, p.Events[0]) },
+		},
 	} {
 		t.Run(example.name, func(t *testing.T) {
 			t.Parallel()
 
-			page := Page{Watermark: 8, NextAfter: 8, Events: []Deletion{deletion()}}
+			page := Page{
+				Watermark: 8,
+				NextAfter: 8,
+				Events:    []Deletion{deletion()},
+			}
 			example.change(&page)
 			watermark := int64(8)
 			if example.watermark != 0 {

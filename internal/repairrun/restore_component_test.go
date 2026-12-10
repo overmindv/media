@@ -43,17 +43,30 @@ func copyStore(t *testing.T, versioned bool) (*storage.S3, *s3.Client, string) {
 	}
 	sdk := s3.NewFromConfig(cfg, func(options *s3.Options) { options.BaseEndpoint = aws.String(endpoint); options.UsePathStyle = true })
 	bucket := "repair-copy-" + uuid.NewString()
-	if _, err := sdk.CreateBucket(t.Context(), &s3.CreateBucketInput{Bucket: &bucket}); err != nil {
+	if _, err := sdk.CreateBucket(t.Context(), &s3.CreateBucketInput{
+		Bucket: &bucket,
+	}); err != nil {
 		t.Fatal(err)
 	}
 	if versioned {
-		if _, err := sdk.PutBucketVersioning(t.Context(), &s3.PutBucketVersioningInput{Bucket: &bucket,
-			VersioningConfiguration: &types.VersioningConfiguration{Status: types.BucketVersioningStatusEnabled}}); err != nil {
+		if _, err := sdk.PutBucketVersioning(t.Context(), &s3.PutBucketVersioningInput{
+			Bucket: &bucket,
+			VersioningConfiguration: &types.VersioningConfiguration{
+				Status: types.BucketVersioningStatusEnabled,
+			},
+		}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	objects, err := storage.NewS3(t.Context(), config.S3{Region: "us-east-1", Endpoint: endpoint, PublicEndpoint: endpoint,
-		PathStyle: true, MediaBucket: bucket, AccessKey: access, SecretKey: secret})
+	objects, err := storage.NewS3(t.Context(), config.S3{
+		Region:         "us-east-1",
+		Endpoint:       endpoint,
+		PublicEndpoint: endpoint,
+		PathStyle:      true,
+		MediaBucket:    bucket,
+		AccessKey:      access,
+		SecretKey:      secret,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -97,9 +110,21 @@ func TestRestoredBucketRepairKeepsUsedFilesAndErasesAllOldVersions(t *testing.T)
 	personal := seedRestoredFile(t, pool, "originals/personal", owner, false)
 	missing := seedRestoredFile(t, pool, "originals/missing", uuid.NewString(), false)
 	seedRestoredFile(t, pool, "originals/returned", uuid.NewString(), true)
-	ref := domain.PublishedAttachmentRef{MaterialID: uuid.NewString(), RevisionID: uuid.NewString(), FileID: used}
-	if err := repo.ReplaceResourceBinding(ctx, domain.ResourceBinding{Scope: domain.BindingContentRevision, ResourceID: ref.MaterialID,
-		EntityID: ref.RevisionID, Version: 1, BindingFiles: domain.BindingFiles{ActorUserID: owner, FileIDs: []string{used}}}); err != nil {
+	ref := domain.PublishedAttachmentRef{
+		MaterialID: uuid.NewString(),
+		RevisionID: uuid.NewString(),
+		FileID:     used,
+	}
+	if err := repo.ReplaceResourceBinding(ctx, domain.ResourceBinding{
+		Scope:      domain.BindingContentRevision,
+		ResourceID: ref.MaterialID,
+		EntityID:   ref.RevisionID,
+		Version:    1,
+		BindingFiles: domain.BindingFiles{
+			ActorUserID: owner,
+			FileIDs:     []string{used},
+		},
+	}); err != nil {
 		t.Fatal(err)
 	}
 	for _, key := range []string{usedKey, "originals/personal", "originals/returned", "originals/orphan"} {
@@ -109,22 +134,39 @@ func TestRestoredBucketRepairKeepsUsedFilesAndErasesAllOldVersions(t *testing.T)
 			}
 		}
 	}
-	if _, err := sdk.DeleteObject(ctx, &s3.DeleteObjectInput{Bucket: &bucket, Key: aws.String("originals/returned")}); err != nil {
+	if _, err := sdk.DeleteObject(ctx, &s3.DeleteObjectInput{
+		Bucket: &bucket,
+		Key:    aws.String("originals/returned"),
+	}); err != nil {
 		t.Fatal(err)
 	}
 	usedBefore, snapshotErr := objects.RepairSnapshot(ctx, bucket, usedKey)
 	if snapshotErr != nil {
 		t.Fatal(snapshotErr)
 	}
-	event := privacy.Deletion{EventID: uuid.NewString(), EventType: "user.deleted.v1", SchemaVersion: 1,
-		AggregateID: owner, AggregateVersion: 1, OccurredAt: now.Add(-30 * 24 * time.Hour)}
-	event.Payload = privacy.Payload{UserID: owner, RequestID: event.EventID, Tombstone: true}
+	event := privacy.Deletion{
+		EventID:          uuid.NewString(),
+		EventType:        "user.deleted.v1",
+		SchemaVersion:    1,
+		AggregateID:      owner,
+		AggregateVersion: 1,
+		OccurredAt:       now.Add(-30 * 24 * time.Hour),
+	}
+	event.Payload = privacy.Payload{
+		UserID:    owner,
+		RequestID: event.EventID,
+		Tombstone: true,
+	}
 	token := strings.Repeat("fixture-", 4)
 	ledger := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("X-Privacy-Service-Token") != token {
 			t.Error("privacy token missing")
 		}
-		page := privacy.Page{Watermark: 1, NextAfter: 1, Events: []privacy.Deletion{event}}
+		page := privacy.Page{
+			Watermark: 1,
+			NextAfter: 1,
+			Events:    []privacy.Deletion{event},
+		}
 		if r.URL.Query().Get("after") == "1" {
 			page.Events = []privacy.Deletion{}
 		}
@@ -146,7 +188,14 @@ func TestRestoredBucketRepairKeepsUsedFilesAndErasesAllOldVersions(t *testing.T)
 	if _, err := repo.EraseOwnerBatch(ctx, now, 7*24*time.Hour); err != nil {
 		t.Fatal(err)
 	}
-	runner := Runner{Repository: repo, Objects: objects, Bucket: bucket, Now: func() time.Time { return now }, Grace: time.Hour, Retention: 7 * 24 * time.Hour}
+	runner := Runner{
+		Repository: repo,
+		Objects:    objects,
+		Bucket:     bucket,
+		Now:        func() time.Time { return now },
+		Grace:      time.Hour,
+		Retention:  7 * 24 * time.Hour,
+	}
 	observed, err := runner.Observe(ctx, "originals/", "", 20)
 	if err != nil || observed.Observed != 4 {
 		t.Fatal("restore observations incomplete", observed, err)
@@ -219,8 +268,12 @@ func TestLegacyNullVersionIsRemovedOnlyAfterVersioningIsEnabled(t *testing.T) {
 	if err := objects.DeleteRepairVersions(t.Context(), bucket, key, before); !errors.Is(err, repair.ErrUnsafe) {
 		t.Fatal("unversioned deletion was not refused", err)
 	}
-	if _, err := sdk.PutBucketVersioning(t.Context(), &s3.PutBucketVersioningInput{Bucket: &bucket,
-		VersioningConfiguration: &types.VersioningConfiguration{Status: types.BucketVersioningStatusEnabled}}); err != nil {
+	if _, err := sdk.PutBucketVersioning(t.Context(), &s3.PutBucketVersioningInput{
+		Bucket: &bucket,
+		VersioningConfiguration: &types.VersioningConfiguration{
+			Status: types.BucketVersioningStatusEnabled,
+		},
+	}); err != nil {
 		t.Fatal(err)
 	}
 	if err := objects.Put(t.Context(), bucket, key, "text/plain", strings.NewReader("new"), 3); err != nil {
@@ -269,8 +322,17 @@ func TestRepairRetriesLostDeletionResponseWithoutTouchingNewVersion(t *testing.T
 	if err := repo.SaveDeletionPage(t.Context(), 0, privacy.Page{}, now); err != nil {
 		t.Fatal(err)
 	}
-	runner := Runner{Repository: repo, Objects: &interruptedStore{Objects: objects, fail: true}, Bucket: bucket,
-		Now: func() time.Time { return now }, Grace: time.Second, Retention: time.Second}
+	runner := Runner{
+		Repository: repo,
+		Objects: &interruptedStore{
+			Objects: objects,
+			fail:    true,
+		},
+		Bucket:    bucket,
+		Now:       func() time.Time { return now },
+		Grace:     time.Second,
+		Retention: time.Second,
+	}
 	if _, err := runner.Observe(t.Context(), "originals/", "", 20); err != nil {
 		t.Fatal(err)
 	}
@@ -301,8 +363,17 @@ func TestRepairFinishesAfterLostResponseWithoutRepeatingVersionDeletion(t *testi
 	if err := repo.SaveDeletionPage(t.Context(), 0, privacy.Page{}, now); err != nil {
 		t.Fatal(err)
 	}
-	runner := Runner{Repository: repo, Objects: &interruptedStore{Objects: objects, fail: true}, Bucket: bucket,
-		Now: func() time.Time { return now }, Grace: time.Second, Retention: time.Second}
+	runner := Runner{
+		Repository: repo,
+		Objects: &interruptedStore{
+			Objects: objects,
+			fail:    true,
+		},
+		Bucket:    bucket,
+		Now:       func() time.Time { return now },
+		Grace:     time.Second,
+		Retention: time.Second,
+	}
 	if _, err := runner.Observe(t.Context(), "originals/", "", 20); err != nil {
 		t.Fatal(err)
 	}

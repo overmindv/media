@@ -33,7 +33,9 @@ func TestCancelReadClosesBodyOnce(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 		defer cancel()
-		body := &blockedBody{closed: make(chan struct{})}
+		body := &blockedBody{
+			closed: make(chan struct{}),
+		}
 		reader, finish := cancelReadOnDone(ctx, body)
 		done := make(chan error, 1)
 		go func() {
@@ -56,7 +58,9 @@ func TestFinishedReadStopsCancellationCallback(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 		defer cancel()
-		body := &blockedBody{closed: make(chan struct{})}
+		body := &blockedBody{
+			closed: make(chan struct{}),
+		}
 		_, finish := cancelReadOnDone(ctx, body)
 		if err := finish(); err != nil {
 			t.Error(err)

@@ -28,7 +28,10 @@ func TestPublishedAttachmentHTTP(t *testing.T) {
 	repo := componentRepository(t)
 	ctx := t.Context()
 	owner := uuid.NewString()
-	ref := domain.PublishedAttachmentRef{MaterialID: uuid.NewString(), RevisionID: uuid.NewString()}
+	ref := domain.PublishedAttachmentRef{
+		MaterialID: uuid.NewString(),
+		RevisionID: uuid.NewString(),
+	}
 	document := bindingFile(t, ctx, repo, owner, domain.PurposeAttachment, domain.VisibilityPrivate, domain.StatusReady)
 	image := bindingFile(t, ctx, repo, owner, domain.PurposeContentImage, domain.VisibilityPrivate, domain.StatusReady)
 	unbound := bindingFile(t, ctx, repo, owner, domain.PurposeAttachment, domain.VisibilityPrivate, domain.StatusReady)
@@ -39,16 +42,30 @@ func TestPublishedAttachmentHTTP(t *testing.T) {
 		t.Fatal(err)
 	}
 	bind := domain.ResourceBinding{
-		Scope: domain.BindingContentRevision, ResourceID: ref.MaterialID, EntityID: ref.RevisionID, Version: 1,
-		BindingFiles: domain.BindingFiles{ActorUserID: owner, FileIDs: []string{document, image}},
+		Scope:      domain.BindingContentRevision,
+		ResourceID: ref.MaterialID,
+		EntityID:   ref.RevisionID,
+		Version:    1,
+		BindingFiles: domain.BindingFiles{
+			ActorUserID: owner,
+			FileIDs:     []string{document, image},
+		},
 	}
 	if err := repo.ReplaceResourceBinding(ctx, bind); err != nil {
 		t.Fatal(err)
 	}
-	cfg := config.Config{DownloadTTL: 5 * time.Minute, S3: config.S3{
-		Region: "us-east-1", Endpoint: "https://objects.invalid", PublicEndpoint: "https://objects.invalid",
-		AccessKey: "fixture-access", SecretKey: "fixture-secret", PathStyle: true, MediaBucket: "media",
-	}}
+	cfg := config.Config{
+		DownloadTTL: 5 * time.Minute,
+		S3: config.S3{
+			Region:         "us-east-1",
+			Endpoint:       "https://objects.invalid",
+			PublicEndpoint: "https://objects.invalid",
+			AccessKey:      "fixture-access",
+			SecretKey:      "fixture-secret",
+			PathStyle:      true,
+			MediaBucket:    "media",
+		},
+	}
 	objects, err := storage.NewS3(ctx, cfg.S3)
 	if err != nil {
 		t.Fatal(err)
@@ -130,7 +147,11 @@ func assertPublishedLink(t *testing.T, out *httptest.ResponseRecorder, wantKey s
 func BenchmarkPublishedAttachmentLookup(b *testing.B) {
 	repo := New(testutil.Postgres(b), false)
 	ids := seedPreviews(b, repo, 2000)
-	ref := domain.PublishedAttachmentRef{MaterialID: uuid.NewString(), RevisionID: uuid.NewString(), FileID: ids[0]}
+	ref := domain.PublishedAttachmentRef{
+		MaterialID: uuid.NewString(),
+		RevisionID: uuid.NewString(),
+		FileID:     ids[0],
+	}
 	_, err := repo.pool.Exec(b.Context(), `
 		WITH fixtures AS (
 			UPDATE files SET purpose='content_image' WHERE id=ANY($1::uuid[])

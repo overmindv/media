@@ -26,13 +26,25 @@ func TestMultipartPartsCannotExceedReservedSize(t *testing.T) {
 	t.Parallel()
 
 	repo := &fakeRepository{
-		file: domain.File{ID: "file", OwnerUserID: "owner", Status: domain.StatusPendingUpload},
-		session: domain.UploadSession{FileID: "file", Mode: domain.UploadModeMultipart, MultipartID: "fixture",
-			ExpectedSize: (5 << 20) + 7, PartSize: 5 << 20, ExpiresAt: time.Now().Add(time.Hour)},
+		file: domain.File{
+			ID:          "file",
+			OwnerUserID: "owner",
+			Status:      domain.StatusPendingUpload,
+		},
+		session: domain.UploadSession{
+			FileID:       "file",
+			Mode:         domain.UploadModeMultipart,
+			MultipartID:  "fixture",
+			ExpectedSize: (5 << 20) + 7,
+			PartSize:     5 << 20,
+			ExpiresAt:    time.Now().Add(time.Hour),
+		},
 	}
 	objects := &partSigningStorage{}
 	media := New(repo, objects, testConfig())
-	actor := domain.Actor{UserID: "owner"}
+	actor := domain.Actor{
+		UserID: "owner",
+	}
 	if _, err := media.CreateUploadParts(t.Context(), "file", []int32{1, 3}, actor); err == nil || len(objects.sizes) != 0 {
 		t.Error("invalid request should not sign any parts", err, objects.sizes)
 	}
@@ -67,13 +79,23 @@ func TestMultipartInitReservesFirstAndReleasesOnFailure(t *testing.T) {
 	t.Parallel()
 
 	failure := errors.New("fixture commit failure")
-	repo := &fakeRepository{multipartErr: failure}
-	objects := &quotaMultipartStorage{repo: repo}
+	repo := &fakeRepository{
+		multipartErr: failure,
+	}
+	objects := &quotaMultipartStorage{
+		repo: repo,
+	}
 	media := New(repo, objects, testConfig())
 	_, err := media.CreateUpload(t.Context(), domain.CreateUploadInput{
-		OriginalName: "fixture.zip", ContentType: "application/zip", SizeBytes: 120 << 20,
-		Checksum: strings.Repeat("b", 64), Purpose: domain.PurposeArchive, Visibility: domain.VisibilityPrivate,
-	}, domain.Actor{UserID: "11111111-1111-1111-1111-111111111111"})
+		OriginalName: "fixture.zip",
+		ContentType:  "application/zip",
+		SizeBytes:    120 << 20,
+		Checksum:     strings.Repeat("b", 64),
+		Purpose:      domain.PurposeArchive,
+		Visibility:   domain.VisibilityPrivate,
+	}, domain.Actor{
+		UserID: "11111111-1111-1111-1111-111111111111",
+	})
 	if !errors.Is(err, failure) || !objects.initialized || !objects.aborted || repo.file.Status != domain.StatusRejected {
 		t.Error("multipart init must reserve before storage and release on failure", objects.initialized, objects.aborted, repo.file.Status, err)
 	}

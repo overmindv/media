@@ -64,9 +64,20 @@ func BenchmarkUploadLimiterRetained(b *testing.B) {
 		padded bool
 		width  int
 	}{
-		{name: "unique_keys", count: 100000},
-		{name: "max_length_keys", count: 100000, width: 128},
-		{name: "header_slices", count: 128, padded: true},
+		{
+			name:  "unique_keys",
+			count: 100000,
+		},
+		{
+			name:  "max_length_keys",
+			count: 100000,
+			width: 128,
+		},
+		{
+			name:   "header_slices",
+			count:  128,
+			padded: true,
+		},
 	} {
 		b.Run(fixture.name, func(b *testing.B) {
 			var retained uint64

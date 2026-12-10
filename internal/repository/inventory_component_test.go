@@ -25,7 +25,10 @@ func TestInventoryPagesForVariantsAndUploadBuckets(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	tx, err := repo.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	tx, err := repo.pool.BeginTx(ctx, pgx.TxOptions{
+		IsoLevel:   pgx.RepeatableRead,
+		AccessMode: pgx.ReadOnly,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}

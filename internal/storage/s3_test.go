@@ -32,8 +32,13 @@ func TestS3HeadAndPublicPresign(t *testing.T) {
 	}))
 	defer srv.Close()
 	client, err := NewS3(t.Context(), config.S3{
-		Region: "us-east-1", Endpoint: srv.URL, PublicEndpoint: "https://media.example.test",
-		AccessKey: "fixture-access", SecretKey: "fixture-secret", MediaBucket: "media", PathStyle: true,
+		Region:         "us-east-1",
+		Endpoint:       srv.URL,
+		PublicEndpoint: "https://media.example.test",
+		AccessKey:      "fixture-access",
+		SecretKey:      "fixture-secret",
+		MediaBucket:    "media",
+		PathStyle:      true,
 	})
 	if err != nil {
 		t.Fatal(err)

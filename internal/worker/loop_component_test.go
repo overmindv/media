@@ -188,7 +188,8 @@ func TestQueueDrainsReadyJobsAndPreservesCleanup(t *testing.T) {
 		return
 	}
 	processor := NewProcessor(repository.New(pool, false), nil, nil, config.Config{
-		WorkerPoll: 5 * time.Second, DeleteRetention: 7 * 24 * time.Hour,
+		WorkerPoll:      5 * time.Second,
+		DeleteRetention: 7 * 24 * time.Hour,
 	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 	defer cancel()

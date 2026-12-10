@@ -30,17 +30,27 @@ func componentRepository(t *testing.T) *Postgres {
 func uploadFixture() (domain.File, domain.UploadSession) {
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	file := domain.File{
-		ID: uuid.NewString(), OwnerUserID: uuid.NewString(),
-		Purpose: domain.PurposeAvatar, Visibility: domain.VisibilityPrivate,
-		OriginalName: "avatar.png", DeclaredContentType: "image/png", SizeBytes: 1024,
-		ChecksumSHA256: "test-checksum", Status: domain.StatusPendingUpload,
-		CreatedAt: now, UpdatedAt: now,
+		ID:                  uuid.NewString(),
+		OwnerUserID:         uuid.NewString(),
+		Purpose:             domain.PurposeAvatar,
+		Visibility:          domain.VisibilityPrivate,
+		OriginalName:        "avatar.png",
+		DeclaredContentType: "image/png",
+		SizeBytes:           1024,
+		ChecksumSHA256:      "test-checksum",
+		Status:              domain.StatusPendingUpload,
+		CreatedAt:           now,
+		UpdatedAt:           now,
 	}
 	session := domain.UploadSession{
-		FileID: file.ID, Mode: domain.UploadModeSingle, Bucket: "media-test",
-		ObjectKey: "uploads/" + file.ID, ExpectedSize: file.SizeBytes,
-		Checksum: file.ChecksumSHA256, ContentType: file.DeclaredContentType,
-		ExpiresAt: now.Add(time.Hour),
+		FileID:       file.ID,
+		Mode:         domain.UploadModeSingle,
+		Bucket:       "media-test",
+		ObjectKey:    "uploads/" + file.ID,
+		ExpectedSize: file.SizeBytes,
+		Checksum:     file.ChecksumSHA256,
+		ContentType:  file.DeclaredContentType,
+		ExpiresAt:    now.Add(time.Hour),
 	}
 
 	return file, session
@@ -152,11 +162,20 @@ func TestPostgresListFilePaginationAndTypes(t *testing.T) {
 		t.Fatalf("zero limit: items=%d: %v", len(empty.Items), err)
 	}
 	for _, tc := range []struct {
-		limit, offset int
-		code          string
+		limit  int
+		offset int
+		code   string
 	}{
-		{limit: -1, offset: 0, code: "2201W"},
-		{limit: 1, offset: -1, code: "2201X"},
+		{
+			limit:  -1,
+			offset: 0,
+			code:   "2201W",
+		},
+		{
+			limit:  1,
+			offset: -1,
+			code:   "2201X",
+		},
 	} {
 		_, err := repo.ListFiles(ctx, file.OwnerUserID, "", tc.limit, tc.offset)
 		var pgErr *pgconn.PgError

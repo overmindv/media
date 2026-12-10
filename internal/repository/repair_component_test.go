@@ -26,7 +26,13 @@ func TestRepairWaitsAndRepeatsKnownResult(t *testing.T) {
 	repo := componentRepository(t)
 	now := time.Now().UTC()
 	old := now.Add(-8 * 24 * time.Hour)
-	snapshot := repair.Snapshot{{ID: "version-one", ETag: "fixture", ModifiedAt: old, Size: 1, Latest: true}}
+	snapshot := repair.Snapshot{{
+		ID:         "version-one",
+		ETag:       "fixture",
+		ModifiedAt: old,
+		Size:       1,
+		Latest:     true,
+	}}
 	if err := repo.ObserveRepair(t.Context(), "media", "originals/orphan", repair.Orphan, snapshot, old); err != nil {
 		t.Fatal(err)
 	}
@@ -71,13 +77,30 @@ func TestRepairWaitsAndRepeatsKnownResult(t *testing.T) {
 func TestDeletedOwnerCannotRestoreOrUploadFiles(t *testing.T) {
 	repo := componentRepository(t)
 	file, session := uploadFixture()
-	event := privacy.Deletion{EventID: uuid.NewString(), EventType: "user.deleted.v1", SchemaVersion: 1,
-		AggregateID: file.OwnerUserID, AggregateVersion: 1, OccurredAt: time.Now().Add(-30 * 24 * time.Hour)}
-	event.Payload = privacy.Payload{UserID: event.AggregateID, RequestID: event.EventID, Tombstone: true}
-	if err := repo.SaveDeletionPage(t.Context(), 0, privacy.Page{Watermark: 1, NextAfter: 1, Events: []privacy.Deletion{event}}, time.Now()); err != nil {
+	event := privacy.Deletion{
+		EventID:          uuid.NewString(),
+		EventType:        "user.deleted.v1",
+		SchemaVersion:    1,
+		AggregateID:      file.OwnerUserID,
+		AggregateVersion: 1,
+		OccurredAt:       time.Now().Add(-30 * 24 * time.Hour),
+	}
+	event.Payload = privacy.Payload{
+		UserID:    event.AggregateID,
+		RequestID: event.EventID,
+		Tombstone: true,
+	}
+	if err := repo.SaveDeletionPage(t.Context(), 0, privacy.Page{
+		Watermark: 1,
+		NextAfter: 1,
+		Events:    []privacy.Deletion{event},
+	}, time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	if err := repo.CreateUpload(t.Context(), file, session, domain.UploadQuota{MaxBytes: 1 << 30, MaxMultipartSessions: 4}); err == nil {
+	if err := repo.CreateUpload(t.Context(), file, session, domain.UploadQuota{
+		MaxBytes:             1 << 30,
+		MaxMultipartSessions: 4,
+	}); err == nil {
 		t.Error("deleted owner created an upload")
 	}
 	_, err := repo.pool.Exec(t.Context(), `INSERT INTO files(id,owner_user_id,purpose,visibility,original_name,declared_content_type,size_bytes,checksum_sha256,status)
@@ -116,14 +139,28 @@ func TestRepairLedgerPageRollsBackOnIdentityConflict(t *testing.T) {
 	now := time.Now().UTC()
 	events := make([]privacy.Deletion, 2)
 	for i := range events {
-		events[i] = privacy.Deletion{EventID: uuid.NewString(), EventType: "user.deleted.v1", SchemaVersion: 1,
-			AggregateID: uuid.NewString(), AggregateVersion: 1, OccurredAt: now}
-		events[i].Payload = privacy.Payload{UserID: events[i].AggregateID, RequestID: events[i].EventID, Tombstone: true}
+		events[i] = privacy.Deletion{
+			EventID:          uuid.NewString(),
+			EventType:        "user.deleted.v1",
+			SchemaVersion:    1,
+			AggregateID:      uuid.NewString(),
+			AggregateVersion: 1,
+			OccurredAt:       now,
+		}
+		events[i].Payload = privacy.Payload{
+			UserID:    events[i].AggregateID,
+			RequestID: events[i].EventID,
+			Tombstone: true,
+		}
 	}
 	if _, err := repo.pool.Exec(t.Context(), `INSERT INTO media_deleted_owners(user_id,request_id,revision,deleted_at) VALUES($1,$2,2,$3)`, events[1].AggregateID, uuid.NewString(), now); err != nil {
 		t.Fatal(err)
 	}
-	if err := repo.SaveDeletionPage(t.Context(), 0, privacy.Page{Watermark: 2, NextAfter: 2, Events: events}, now); !errors.Is(err, privacy.ErrUnavailable) {
+	if err := repo.SaveDeletionPage(t.Context(), 0, privacy.Page{
+		Watermark: 2,
+		NextAfter: 2,
+		Events:    events,
+	}, now); !errors.Is(err, privacy.ErrUnavailable) {
 		t.Fatal("conflicting deletion accepted", err)
 	}
 	position, _, err := repo.DeletionPosition(t.Context())
@@ -167,12 +204,30 @@ func TestDeletionPagesFromConcurrentReplicasDoNotMoveBackwards(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	events := make([]privacy.Deletion, 2)
 	for i := range events {
-		events[i] = privacy.Deletion{EventID: uuid.NewString(), EventType: "user.deleted.v1", SchemaVersion: 1,
-			AggregateID: uuid.NewString(), AggregateVersion: 1, OccurredAt: now}
-		events[i].Payload = privacy.Payload{UserID: events[i].AggregateID, RequestID: events[i].EventID, Tombstone: true}
+		events[i] = privacy.Deletion{
+			EventID:          uuid.NewString(),
+			EventType:        "user.deleted.v1",
+			SchemaVersion:    1,
+			AggregateID:      uuid.NewString(),
+			AggregateVersion: 1,
+			OccurredAt:       now,
+		}
+		events[i].Payload = privacy.Payload{
+			UserID:    events[i].AggregateID,
+			RequestID: events[i].EventID,
+			Tombstone: true,
+		}
 	}
-	first := privacy.Page{Watermark: 2, NextAfter: 1, Events: events[:1]}
-	last := privacy.Page{Watermark: 2, NextAfter: 2, Events: events[1:]}
+	first := privacy.Page{
+		Watermark: 2,
+		NextAfter: 1,
+		Events:    events[:1],
+	}
+	last := privacy.Page{
+		Watermark: 2,
+		NextAfter: 2,
+		Events:    events[1:],
+	}
 	for range 2 {
 		if err := repo.SaveDeletionPage(t.Context(), 0, first, now); err != nil {
 			t.Fatal("replica rejected a known partial page", err)
@@ -195,7 +250,11 @@ func TestDeletionPagesFromConcurrentReplicasDoNotMoveBackwards(t *testing.T) {
 	if err != nil || position != 2 || watermark != 2 {
 		t.Fatal("duplicate moved the checkpoint backwards", err)
 	}
-	if err := repo.SaveDeletionPage(t.Context(), 0, privacy.Page{Watermark: 1, NextAfter: 1, Events: events[:1]}, now); !errors.Is(err, privacy.ErrUnavailable) {
+	if err := repo.SaveDeletionPage(t.Context(), 0, privacy.Page{
+		Watermark: 1,
+		NextAfter: 1,
+		Events:    events[:1],
+	}, now); !errors.Is(err, privacy.ErrUnavailable) {
 		t.Error("watermark rollback accepted", err)
 	}
 	first.Events[0].OccurredAt = now.Add(time.Second)
@@ -208,7 +267,13 @@ func TestDeletionPagesFromConcurrentReplicasDoNotMoveBackwards(t *testing.T) {
 func TestRepairRetentionBoundaryAndLateReference(t *testing.T) {
 	repo := componentRepository(t)
 	now := time.Now().UTC().Truncate(time.Microsecond)
-	snapshot := repair.Snapshot{{ID: "version-one", ETag: "fixture", ModifiedAt: now, Size: 1, Latest: true}}
+	snapshot := repair.Snapshot{{
+		ID:         "version-one",
+		ETag:       "fixture",
+		ModifiedAt: now,
+		Size:       1,
+		Latest:     true,
+	}}
 	key := "originals/verified/late-reference"
 	if err := repo.ObserveRepair(t.Context(), "media", key, repair.Orphan, snapshot, now); err != nil {
 		t.Fatal(err)
@@ -232,8 +297,16 @@ func TestRepairRetentionBoundaryAndLateReference(t *testing.T) {
 	if _, err := repo.pool.Exec(t.Context(), `UPDATE files SET blob_id=$1,purpose='attachment',status='ready' WHERE id=$2`, blob, file.ID); err != nil {
 		t.Fatal(err)
 	}
-	binding := domain.ResourceBinding{Scope: domain.BindingContentRevision, ResourceID: uuid.NewString(), EntityID: uuid.NewString(), Version: 1,
-		BindingFiles: domain.BindingFiles{ActorUserID: file.OwnerUserID, FileIDs: []string{file.ID}}}
+	binding := domain.ResourceBinding{
+		Scope:      domain.BindingContentRevision,
+		ResourceID: uuid.NewString(),
+		EntityID:   uuid.NewString(),
+		Version:    1,
+		BindingFiles: domain.BindingFiles{
+			ActorUserID: file.OwnerUserID,
+			FileIDs:     []string{file.ID},
+		},
+	}
 	if err := repo.ReplaceResourceBinding(t.Context(), binding); err != nil {
 		t.Fatal(err)
 	}

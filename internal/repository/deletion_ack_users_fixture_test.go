@@ -144,7 +144,9 @@ func startAcknowledgementUsers(t *testing.T, media *Postgres) (string, string, *
 		}
 	})
 	base := "http://" + address
-	client := &http.Client{Timeout: time.Second}
+	client := &http.Client{
+		Timeout: time.Second,
+	}
 	deadline := time.Now().Add(15 * time.Second)
 	for {
 		response, err := client.Get(base + "/health")

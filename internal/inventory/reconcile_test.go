@@ -17,18 +17,47 @@ func TestComparePagesAndResume(t *testing.T) {
 	now := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
 	old := now.Add(-2 * time.Hour)
 	metadata := []Entry{
-		{Key: "originals/a", ExpectedSince: old},
-		{Key: "originals/d", CleanedAt: old},
-		{Key: "originals/e"},
-		{Key: "originals/g", ExpectedSince: now},
-		{Key: "originals/h", ExpectedSince: old},
+		{
+			Key:           "originals/a",
+			ExpectedSince: old,
+		},
+		{
+			Key:       "originals/d",
+			CleanedAt: old,
+		},
+		{
+			Key: "originals/e",
+		},
+		{
+			Key:           "originals/g",
+			ExpectedSince: now,
+		},
+		{
+			Key:           "originals/h",
+			ExpectedSince: old,
+		},
 	}
 	objects := []Entry{
-		{Key: "originals/b", LastModified: old},
-		{Key: "originals/c", LastModified: now},
-		{Key: "originals/d", LastModified: old},
-		{Key: "originals/e", LastModified: old},
-		{Key: "originals/h", LastModified: old},
+		{
+			Key:          "originals/b",
+			LastModified: old,
+		},
+		{
+			Key:          "originals/c",
+			LastModified: now,
+		},
+		{
+			Key:          "originals/d",
+			LastModified: old,
+		},
+		{
+			Key:          "originals/e",
+			LastModified: old,
+		},
+		{
+			Key:          "originals/h",
+			LastModified: old,
+		},
 	}
 	var findings []Finding
 	emit := func(f Finding) error {
@@ -36,7 +65,12 @@ func TestComparePagesAndResume(t *testing.T) {
 
 		return nil
 	}
-	opts := Options{Prefix: "originals/", PageSize: 2, MaxEntries: 3, Cutoff: now.Add(-time.Hour)}
+	opts := Options{
+		Prefix:     "originals/",
+		PageSize:   2,
+		MaxEntries: 3,
+		Cutoff:     now.Add(-time.Hour),
+	}
 	first, err := Compare(t.Context(), pages(metadata), pages(objects), opts, emit)
 	if err != nil || first.Complete || first.NextAfter != "originals/c" || first.Scanned != 3 || first.Deferred != 1 {
 		t.Fatal("unexpected first page", first, err)
@@ -55,14 +89,24 @@ func TestComparePagesAndResume(t *testing.T) {
 func TestCompareRejectsInvalidSourceAndFailedWrites(t *testing.T) {
 	t.Parallel()
 
-	opts := Options{Prefix: "uploads/", PageSize: 1, MaxEntries: 10, Cutoff: time.Now()}
+	opts := Options{
+		Prefix:     "uploads/",
+		PageSize:   1,
+		MaxEntries: 10,
+		Cutoff:     time.Now(),
+	}
 	unordered := func(context.Context, string, int) ([]Entry, bool, error) {
-		return []Entry{{Key: "outside/fixture"}}, false, nil
+		return []Entry{{
+			Key: "outside/fixture",
+		}}, false, nil
 	}
 	if _, err := Compare(t.Context(), pages(nil), unordered, opts, func(Finding) error { return nil }); err == nil {
 		t.Error("accepted out-of-scope listing")
 	}
-	objects := pages([]Entry{{Key: "uploads/a", LastModified: opts.Cutoff.Add(-time.Hour)}})
+	objects := pages([]Entry{{
+		Key:          "uploads/a",
+		LastModified: opts.Cutoff.Add(-time.Hour),
+	}})
 	if _, err := Compare(t.Context(), pages(nil), objects, opts, func(Finding) error { return io.ErrClosedPipe }); !errors.Is(err, io.ErrClosedPipe) {
 		t.Error("failed report write was not propagated", err)
 	}
@@ -87,7 +131,12 @@ func BenchmarkInventoryMerge(b *testing.B) {
 	for i := range entries {
 		entries[i].Key = fmt.Sprintf("originals/%06d", i)
 	}
-	opts := Options{Prefix: "originals/", PageSize: 500, MaxEntries: len(entries), Cutoff: time.Now()}
+	opts := Options{
+		Prefix:     "originals/",
+		PageSize:   500,
+		MaxEntries: len(entries),
+		Cutoff:     time.Now(),
+	}
 	b.ReportAllocs()
 	for b.Loop() {
 		if result, err := Compare(b.Context(), pages(entries), pages(entries), opts, func(Finding) error { return nil }); err != nil || !result.Complete {

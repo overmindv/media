@@ -152,8 +152,14 @@ func TestResourceBindingAndDeleteRace(t *testing.T) {
 	for range 8 {
 		file := bindingFile(t, ctx, repo, owner, domain.PurposeAttachment, domain.VisibilityPrivate, domain.StatusReady)
 		binding := domain.ResourceBinding{
-			Scope: domain.BindingContentRevision, ResourceID: uuid.NewString(), EntityID: uuid.NewString(), Version: 1,
-			BindingFiles: domain.BindingFiles{ActorUserID: owner, FileIDs: []string{file}},
+			Scope:      domain.BindingContentRevision,
+			ResourceID: uuid.NewString(),
+			EntityID:   uuid.NewString(),
+			Version:    1,
+			BindingFiles: domain.BindingFiles{
+				ActorUserID: owner,
+				FileIDs:     []string{file},
+			},
 		}
 		start := make(chan struct{})
 		bound, deleted := make(chan error, 1), make(chan error, 1)
@@ -228,8 +234,14 @@ func TestCatalogLogoBindingRead(t *testing.T) {
 	replace := func(version int64) {
 		t.Helper()
 		binding := domain.ResourceBinding{
-			Scope: domain.BindingCatalogLogo, ResourceID: university, EntityID: university, Version: version,
-			BindingFiles: domain.BindingFiles{ActorUserID: owner, FileIDs: []string{file}},
+			Scope:      domain.BindingCatalogLogo,
+			ResourceID: university,
+			EntityID:   university,
+			Version:    version,
+			BindingFiles: domain.BindingFiles{
+				ActorUserID: owner,
+				FileIDs:     []string{file},
+			},
 		}
 		if err := repo.ReplaceResourceBinding(ctx, binding); err != nil {
 			t.Fatal(err)
