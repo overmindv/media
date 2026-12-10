@@ -99,7 +99,7 @@ func TestWorkerDeadlinePutAndQueueProgress(t *testing.T) {
 		file, err := repo.GetFile(ctx, second.ID)
 		if err != nil {
 			cancel()
-			_ = <-done
+			<-done //nolint:errcheck // Обработка отменена, ждём остановки воркера.
 			t.Error(err)
 
 			return
@@ -109,7 +109,7 @@ func TestWorkerDeadlinePutAndQueueProgress(t *testing.T) {
 		}
 		select {
 		case <-ctx.Done():
-			_ = <-done
+			<-done //nolint:errcheck // Обработка отменена, ждём остановки воркера.
 			t.Error("queue did not progress after a blocked Put")
 
 			return
