@@ -19,6 +19,7 @@ func (r *Postgres) CheckResourceBindingFiles(ctx context.Context, binding domain
 	if err := r.guardDeletionSync(); err != nil {
 		return err
 	}
+
 	return r.checkResourceBindingFiles(ctx, r.pool, binding, false)
 }
 

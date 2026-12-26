@@ -60,7 +60,7 @@ func (s *catchupRepository) EraseOwnerBatch(ctx context.Context, _ time.Time, _ 
 	s.checked = true
 	s.stop()
 
-	return 0, nil
+	return 0, ctx.Err()
 }
 
 //nolint:paralleltest // Миграции Parker меняют глобальное состояние Goose.
@@ -91,9 +91,9 @@ func TestDeletionConsumerCatchesUpOnPostgres(t *testing.T) {
 				}
 			}))
 			defer server.Close()
-			client, err := privacy.NewClient(server.URL, uuid.NewString(), true)
-			if err != nil {
-				t.Error(err)
+			client, clientErr := privacy.NewClient(server.URL, uuid.NewString(), true)
+			if clientErr != nil {
+				t.Error(clientErr)
 
 				return
 			}

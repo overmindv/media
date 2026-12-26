@@ -73,6 +73,7 @@ func (r *Postgres) MarkProcessing(ctx context.Context, job domain.Job) error {
 	if err := r.guardDeletionSync(); err != nil {
 		return err
 	}
+
 	return pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
 		if err := lockJob(ctx, tx, job); err != nil {
 			return err

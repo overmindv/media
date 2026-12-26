@@ -427,7 +427,7 @@ func (r *Postgres) ResolvePublicFiles(ctx context.Context, ids []string, variant
 	stmt := pg.SELECT(files.ID, variants.Name, variants.ObjectKey).
 		FROM(files.INNER_JOIN(blobs, blobs.ID.EQ(files.BlobID)).INNER_JOIN(variants, variants.BlobID.EQ(blobs.ID))).
 		WHERE(pg.AND(files.ID.EQ(pg.ANY(uuidArray(ids))), files.Status.EQ(fileReady), files.Visibility.EQ(public),
-			files.Purpose.IN(avatar, catalogLogo, contentImage), blobs.Visibility.EQ(public), pg.NOT(erasedOwner(files.OwnerUserID)),
+			files.Purpose.IN(avatar, catalogLogo, contentImage), blobs.Visibility.EQ(public),
 			files.DeletedAt.IS_NULL(), blobs.DeletedAt.IS_NULL(), variants.Name.EQ(pg.ANY(textArray(variantNames))),
 			blobs.ScanStatus.EQ(cleanScan), blobs.ScanVerified, variants.Format.EQ(webp),
 			variants.ObjectKey.LIKE(pg.Text(domain.PublicVariantPrefix+"%"))))
