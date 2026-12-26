@@ -36,7 +36,7 @@ func PollOnce(ctx context.Context, client *Client, store ConsumerStore, retentio
 	ackErr := DeliverAcknowledgements(ctx, client, store)
 	for batch := 0; batch < 20; batch++ {
 		if _, err := store.EraseOwnerBatch(ctx, time.Now().UTC(), retention); err != nil {
-			return errors.Join(ackErr, err)
+			return errors.Join(ErrUnavailable, ackErr, err)
 		}
 	}
 
@@ -44,20 +44,39 @@ func PollOnce(ctx context.Context, client *Client, store ConsumerStore, retentio
 }
 
 func Consume(ctx context.Context, client *Client, store ConsumerStore, retention time.Duration, logger *slog.Logger) error {
-	ticker := time.NewTicker(20 * time.Second)
-	defer ticker.Stop()
+	defer store.InvalidateDeletionSync()
+	backoff := time.Second
 	for {
+		if ctx.Err() != nil {
+			return nil
+		}
+		err := PollOnce(ctx, client, store, retention)
+		if ctx.Err() != nil {
+			return nil
+		}
+		delay := 20 * time.Second
+		switch {
+		case errors.Is(err, ErrIncomplete):
+			delay = 100 * time.Millisecond
+			backoff = time.Second
+		case errors.Is(err, ErrAcknowledgementUnavailable) && !errors.Is(err, ErrUnavailable):
+			backoff = time.Second
+			logger.WarnContext(ctx, "media deletion acknowledgement deferred", "code", "privacy_ack_unavailable")
+		case err != nil:
+			store.InvalidateDeletionSync()
+			delay = backoff
+			backoff = min(2*backoff, 20*time.Second)
+			logger.WarnContext(ctx, "media deletion sync unavailable", "code", "privacy_unavailable")
+		default:
+			backoff = time.Second
+		}
+		timer := time.NewTimer(delay)
 		select {
 		case <-ctx.Done():
+			timer.Stop()
+
 			return nil
-		case <-ticker.C:
-			if err := PollOnce(ctx, client, store, retention); err != nil {
-				if errors.Is(err, ErrAcknowledgementUnavailable) {
-					logger.WarnContext(ctx, "media deletion acknowledgement deferred", "code", "privacy_ack_unavailable")
-				} else {
-					logger.WarnContext(ctx, "media deletion sync unavailable", "code", "privacy_unavailable")
-				}
-			}
+		case <-timer.C:
 		}
 	}
 }
