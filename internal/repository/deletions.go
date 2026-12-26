@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"errors"
+	"slices"
 	"time"
 
 	pg "github.com/go-jet/jet/v2/postgres"
@@ -17,11 +18,62 @@ var deletedOwners = table.MediaDeletedOwners.FromSchema("")
 var deletionCheckpoint = table.MediaDeletionCheckpoint.FromSchema("")
 
 func scopedLock(ctx context.Context, tx pgx.Tx, scope string) error {
-	sum := sha256.Sum256([]byte(scope))
-	key := int64(binary.BigEndian.Uint64(sum[:8])) //nolint:gosec // сохраняем все 64 бита хеша для advisory lock
 	var locked any
 
-	return queryRow(ctx, tx, pg.SELECT(pg.Func("pg_advisory_xact_lock", pg.Int64(key)))).Scan(&locked)
+	return queryRow(ctx, tx, pg.SELECT(pg.Func("pg_advisory_xact_lock", pg.Int64(scopedLockKey(scope))))).Scan(&locked)
+}
+
+func scopedLockKey(scope string) int64 {
+	sum := sha256.Sum256([]byte(scope))
+
+	return int64(binary.BigEndian.Uint64(sum[:8])) //nolint:gosec // сохраняем все 64 бита хеша для advisory lock
+}
+
+func deletionOwnerLocks(owners []string) pg.Statement {
+	keys := make([]int64, 0, len(owners))
+	for _, owner := range owners {
+		keys = append(keys, scopedLockKey("media/owner/"+owner))
+	}
+	slices.Sort(keys)
+	keys = slices.Compact(keys)
+	key := pg.IntegerColumn("lock_key")
+	locks := pg.CTE("owner_locks", key).AS(pg.SELECT(pg.Func("unnest", pg.Raw("#keys::bigint[]", pg.RawArgs{"#keys": keys}))))
+	// ORDER BY относится к ключу, а не к volatile-функции: блокировки берутся в одном порядке.
+	return pg.WITH(locks)(pg.SELECT(pg.Func("pg_advisory_xact_lock", key)).FROM(locks).ORDER_BY(key.ASC()))
+}
+
+func verifyDeletionEvents(ctx context.Context, tx pgx.Tx, owners []string, events []privacy.Deletion) error {
+	rows, err := query(ctx, tx, pg.SELECT(deletedOwners.UserID, deletedOwners.RequestID, deletedOwners.Revision, deletedOwners.DeletedAt).
+		FROM(deletedOwners).WHERE(deletedOwners.UserID.EQ(pg.ANY(uuidArray(owners)))))
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	type tombstone struct {
+		request   string
+		revision  int64
+		deletedAt time.Time
+	}
+	saved := make(map[string]tombstone, len(owners))
+	for rows.Next() {
+		var owner string
+		var value tombstone
+		if scanErr := rows.Scan(&owner, &value.request, &value.revision, &value.deletedAt); scanErr != nil {
+			return scanErr
+		}
+		saved[owner] = value
+	}
+	if readErr := rows.Err(); readErr != nil {
+		return readErr
+	}
+	for _, event := range events {
+		value, found := saved[event.AggregateID]
+		if !found || value.request != event.EventID || value.revision != event.AggregateVersion || !value.deletedAt.Equal(event.OccurredAt.Truncate(time.Microsecond)) {
+			return privacy.ErrUnavailable
+		}
+	}
+
+	return nil
 }
 
 func erasedOwner(owner pg.StringExpression) pg.BoolExpression {
@@ -66,27 +118,25 @@ func (r *Postgres) SaveDeletionPage(ctx context.Context, after int64, page priva
 		if (position != after && !duplicate) || page.Watermark < watermark {
 			return privacy.ErrUnavailable
 		}
-		for _, event := range page.Events {
-			if err := scopedLock(ctx, tx, "media/owner/"+event.AggregateID); err != nil {
+		if len(page.Events) > 0 {
+			owners := make([]string, 0, len(page.Events))
+			for _, event := range page.Events {
+				owners = append(owners, event.AggregateID)
+			}
+			if _, err := exec(ctx, tx, deletionOwnerLocks(owners)); err != nil {
 				return err
 			}
 			if !duplicate {
-				insert := deletedOwners.INSERT(deletedOwners.UserID, deletedOwners.RequestID, deletedOwners.Revision, deletedOwners.DeletedAt).
-					VALUES(event.AggregateID, event.EventID, event.AggregateVersion, event.OccurredAt).
-					ON_CONFLICT(deletedOwners.UserID).DO_NOTHING()
-				if _, err := exec(ctx, tx, insert); err != nil {
+				insert := deletedOwners.INSERT(deletedOwners.UserID, deletedOwners.RequestID, deletedOwners.Revision, deletedOwners.DeletedAt)
+				for _, event := range page.Events {
+					insert = insert.VALUES(event.AggregateID, event.EventID, event.AggregateVersion, event.OccurredAt)
+				}
+				if _, err := exec(ctx, tx, insert.ON_CONFLICT(deletedOwners.UserID).DO_NOTHING()); err != nil {
 					return err
 				}
 			}
-			var request string
-			var revision int64
-			var deletedAt time.Time
-			if err := queryRow(ctx, tx, pg.SELECT(deletedOwners.RequestID, deletedOwners.Revision, deletedOwners.DeletedAt).FROM(deletedOwners).
-				WHERE(deletedOwners.UserID.EQ(uuidParam(event.AggregateID)))).Scan(&request, &revision, &deletedAt); err != nil {
+			if err := verifyDeletionEvents(ctx, tx, owners, page.Events); err != nil {
 				return err
-			}
-			if request != event.EventID || revision != event.AggregateVersion || !deletedAt.Equal(event.OccurredAt.Truncate(time.Microsecond)) {
-				return privacy.ErrUnavailable
 			}
 		}
 		position = max(position, page.NextAfter)
