@@ -33,5 +33,5 @@ func Sync(ctx context.Context, client *Client, store LedgerStore, maxPages int, 
 		}
 	}
 
-	return ErrUnavailable
+	return ErrIncomplete
 }

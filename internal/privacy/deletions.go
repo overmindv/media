@@ -8,6 +8,7 @@ import (
 )
 
 var ErrUnavailable = errors.New("deletion ledger unavailable")
+var ErrIncomplete = errors.New("deletion ledger catch-up incomplete")
 
 type Deletion struct {
 	EventID          string    `json:"event_id"`

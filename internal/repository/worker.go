@@ -70,6 +70,10 @@ func (r *Postgres) ScheduleOrphanAvatars(ctx context.Context, orphanAge, retenti
 }
 
 func (r *Postgres) MarkProcessing(ctx context.Context, job domain.Job) error {
+	if err := r.guardDeletionSync(); err != nil {
+		return err
+	}
+
 	return pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
 		if err := lockJob(ctx, tx, job); err != nil {
 			return err
@@ -88,6 +92,9 @@ func (r *Postgres) MarkProcessing(ctx context.Context, job domain.Job) error {
 
 // LinkCleanBlob создаёт или переиспользует чистый blob и связывает его с файлом.
 func (r *Postgres) LinkCleanBlob(ctx context.Context, job domain.Job, file domain.File, detectedType, objectKey string, scanVerified bool) (domain.Blob, bool, error) {
+	if err := r.guardDeletionSync(); err != nil {
+		return domain.Blob{}, false, err
+	}
 	if file.ID != job.FileID {
 		return domain.Blob{}, false, ErrScanCancelled
 	}
@@ -185,6 +192,9 @@ func (r *Postgres) VariantNames(ctx context.Context, blobID, prefix string) (map
 
 // SaveVariants атомарно сохраняет варианты, готовит файл и завершает job.
 func (r *Postgres) SaveVariants(ctx context.Context, job domain.Job, variantPrefix string, readyVariants []domain.Variant) error {
+	if err := r.guardDeletionSync(); err != nil {
+		return err
+	}
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("начать variants transaction: %w", err)

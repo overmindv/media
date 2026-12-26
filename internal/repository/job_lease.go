@@ -54,6 +54,9 @@ func runningLease(job domain.Job) pg.BoolExpression {
 }
 
 func (r *Postgres) ClaimJob(ctx context.Context, allowCleanup bool) (domain.Job, bool, error) {
+	if err := r.guardDeletionSync(); err != nil {
+		return domain.Job{}, false, err
+	}
 	var job domain.Job
 	err := queryRow(ctx, r.pool, claimJobStatement(allowCleanup)).
 		Scan(&job.ID, &job.FileID, &job.Kind, &job.Attempts, &job.LeaseToken)

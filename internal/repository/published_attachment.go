@@ -13,6 +13,9 @@ import (
 )
 
 func (r *Postgres) PublishedAttachmentKey(ctx context.Context, ref domain.PublishedAttachmentRef) (string, error) {
+	if err := r.guardDeletionSync(); err != nil {
+		return "", err
+	}
 	publicPrefix := pg.Text(domain.PublicVariantPrefix + "%")
 	prefix := pg.CASE().WHEN(blobs.Visibility.EQ(public)).THEN(publicPrefix).ELSE(pg.Text("variants/private/%"))
 	preview := pg.LATERAL(pg.SELECT(variants.ObjectKey).FROM(variants).
