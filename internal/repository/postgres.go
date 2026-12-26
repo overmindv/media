@@ -60,6 +60,16 @@ func (r *Postgres) deletionBarrier() error {
 	return nil
 }
 
+func (r *Postgres) guardDeletionSync() error {
+	if r.requireDeletionSync {
+		if err := r.deletionBarrier(); err != nil {
+			return apperror.New(apperror.InternalError, "privacy state unavailable", http.StatusServiceUnavailable)
+		}
+	}
+
+	return nil
+}
+
 // Ping проверяет соединение с PostgreSQL.
 func (r *Postgres) Ping(ctx context.Context) error {
 	if err := r.pool.Ping(ctx); err != nil {
@@ -70,6 +80,9 @@ func (r *Postgres) Ping(ctx context.Context) error {
 }
 
 func (r *Postgres) ActiveSize(ctx context.Context, ownerUserID string) (int64, error) {
+	if err := r.guardDeletionSync(); err != nil {
+		return 0, err
+	}
 	var size int64
 	stmt := pg.SELECT(pg.COALESCE(scalar(pg.SELECT(quotas.UsedBytes).FROM(quotas).
 		WHERE(quotas.OwnerUserID.EQ(uuidParam(ownerUserID)))), pg.Int64(0)))
@@ -82,16 +95,14 @@ func (r *Postgres) ActiveSize(ctx context.Context, ownerUserID string) (int64, e
 
 // CreateUpload атомарно сохраняет файл и upload-сессию.
 func (r *Postgres) CreateUpload(ctx context.Context, file domain.File, session domain.UploadSession, quota domain.UploadQuota) error {
+	if err := r.guardDeletionSync(); err != nil {
+		return err
+	}
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("начать транзакцию upload: %w", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	if r.requireDeletionSync {
-		if syncErr := r.deletionBarrier(); syncErr != nil {
-			return apperror.New(apperror.InternalError, "privacy state unavailable", http.StatusServiceUnavailable)
-		}
-	}
 	if guardErr := guardLiveOwner(ctx, tx, file.OwnerUserID); guardErr != nil {
 		if errors.Is(guardErr, ErrScanCancelled) {
 			return apperror.New(apperror.PermissionDenied, "owner unavailable", http.StatusForbidden)
@@ -212,10 +223,8 @@ func (r *Postgres) FailUploadIntent(ctx context.Context, fileID string) error {
 
 // GetFile возвращает активный или soft-deleted файл по UUID.
 func (r *Postgres) GetFile(ctx context.Context, id string) (domain.File, error) {
-	if r.requireDeletionSync {
-		if err := r.deletionBarrier(); err != nil {
-			return domain.File{}, apperror.New(apperror.InternalError, "privacy state unavailable", http.StatusServiceUnavailable)
-		}
+	if err := r.guardDeletionSync(); err != nil {
+		return domain.File{}, err
 	}
 	stmt := selectFile().WHERE(files.ID.EQ(uuidParam(id)).AND(pg.NOT(erasedOwner(files.OwnerUserID))))
 	file, err := scanFile(queryRow(ctx, r.pool, stmt))
@@ -231,7 +240,11 @@ func (r *Postgres) GetFile(ctx context.Context, id string) (domain.File, error) 
 
 // GetUploadSession возвращает upload-сессию файла.
 func (r *Postgres) GetUploadSession(ctx context.Context, fileID string) (domain.UploadSession, error) {
-	stmt := selectUploadSession().FROM(sessions).WHERE(sessions.FileID.EQ(uuidParam(fileID)))
+	if err := r.guardDeletionSync(); err != nil {
+		return domain.UploadSession{}, err
+	}
+	stmt := selectUploadSession().FROM(sessions.INNER_JOIN(files, files.ID.EQ(sessions.FileID))).
+		WHERE(pg.AND(sessions.FileID.EQ(uuidParam(fileID)), pg.NOT(erasedOwner(files.OwnerUserID))))
 	session, err := scanUploadSession(queryRow(ctx, r.pool, stmt))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.UploadSession{}, apperror.New(apperror.FileNotFound, "upload-сессия не найдена", http.StatusNotFound)
@@ -256,6 +269,9 @@ func scanUploadSession(row scanner) (domain.UploadSession, error) {
 
 // GetObjectKey возвращает физический ключ готового blob.
 func (r *Postgres) GetObjectKey(ctx context.Context, fileID, variant string) (string, error) {
+	if err := r.guardDeletionSync(); err != nil {
+		return "", err
+	}
 	var key string
 	source := files.INNER_JOIN(blobs, blobs.ID.EQ(files.BlobID))
 	eligible := pg.AND(files.ID.EQ(uuidParam(fileID)), files.Status.EQ(fileReady), pg.NOT(erasedOwner(files.OwnerUserID)),
@@ -278,6 +294,9 @@ func (r *Postgres) GetObjectKey(ctx context.Context, fileID, variant string) (st
 
 // CompleteUpload удерживает блокировку файла до завершения проверки объекта и смены статуса.
 func (r *Postgres) CompleteUpload(ctx context.Context, fileID string, verify func(context.Context, domain.UploadSession) (string, error)) (domain.File, error) {
+	if err := r.guardDeletionSync(); err != nil {
+		return domain.File{}, err
+	}
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {
 		return domain.File{}, fmt.Errorf("начать complete upload: %w", err)
@@ -402,10 +421,13 @@ func (r *Postgres) SoftDeleteFile(ctx context.Context, id string, purgeAfter tim
 
 // ResolvePublicFiles одним запросом возвращает ключи готовых публичных WebP.
 func (r *Postgres) ResolvePublicFiles(ctx context.Context, ids []string, variantNames []string) ([]domain.PublicFile, error) {
+	if err := r.guardDeletionSync(); err != nil {
+		return nil, err
+	}
 	stmt := pg.SELECT(files.ID, variants.Name, variants.ObjectKey).
 		FROM(files.INNER_JOIN(blobs, blobs.ID.EQ(files.BlobID)).INNER_JOIN(variants, variants.BlobID.EQ(blobs.ID))).
 		WHERE(pg.AND(files.ID.EQ(pg.ANY(uuidArray(ids))), files.Status.EQ(fileReady), files.Visibility.EQ(public),
-			files.Purpose.IN(avatar, catalogLogo, contentImage), blobs.Visibility.EQ(public),
+			files.Purpose.IN(avatar, catalogLogo, contentImage), blobs.Visibility.EQ(public), pg.NOT(erasedOwner(files.OwnerUserID)),
 			files.DeletedAt.IS_NULL(), blobs.DeletedAt.IS_NULL(), variants.Name.EQ(pg.ANY(textArray(variantNames))),
 			blobs.ScanStatus.EQ(cleanScan), blobs.ScanVerified, variants.Format.EQ(webp),
 			variants.ObjectKey.LIKE(pg.Text(domain.PublicVariantPrefix+"%"))))
@@ -450,6 +472,9 @@ func collectPublicPreviews(rows pgx.Rows, ids []string) ([]domain.PublicFile, er
 
 // ReplaceAvatarBinding атомарно заменяет или снимает активную связь пользовательского аватара.
 func (r *Postgres) ReplaceAvatarBinding(ctx context.Context, userID string, fileID *string) error {
+	if err := r.guardDeletionSync(); err != nil {
+		return err
+	}
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("начать avatar binding transaction: %w", err)

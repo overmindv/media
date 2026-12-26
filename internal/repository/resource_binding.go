@@ -16,10 +16,16 @@ import (
 )
 
 func (r *Postgres) CheckResourceBindingFiles(ctx context.Context, binding domain.ResourceBinding) error {
+	if err := r.guardDeletionSync(); err != nil {
+		return err
+	}
 	return r.checkResourceBindingFiles(ctx, r.pool, binding, false)
 }
 
 func (r *Postgres) CatalogLogoBinding(ctx context.Context, id string) (domain.CatalogLogoBinding, error) {
+	if err := r.guardDeletionSync(); err != nil {
+		return domain.CatalogLogoBinding{}, err
+	}
 	var state domain.CatalogLogoBinding
 	version := pg.SELECT(versions.Version).FROM(versions).
 		WHERE(versions.Scope.EQ(logoScope).AND(versions.EntityID.EQ(uuidParam(id))))
@@ -35,6 +41,9 @@ func (r *Postgres) CatalogLogoBinding(ctx context.Context, id string) (domain.Ca
 }
 
 func (r *Postgres) ReplaceResourceBinding(ctx context.Context, binding domain.ResourceBinding) error {
+	if err := r.guardDeletionSync(); err != nil {
+		return err
+	}
 	body, err := json.Marshal(binding.BindingFiles)
 	if err != nil {
 		return err

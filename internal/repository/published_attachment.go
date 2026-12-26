@@ -13,6 +13,9 @@ import (
 )
 
 func (r *Postgres) PublishedAttachmentKey(ctx context.Context, ref domain.PublishedAttachmentRef) (string, error) {
+	if err := r.guardDeletionSync(); err != nil {
+		return "", err
+	}
 	publicPrefix := pg.Text(domain.PublicVariantPrefix + "%")
 	prefix := pg.CASE().WHEN(blobs.Visibility.EQ(public)).THEN(publicPrefix).ELSE(pg.Text("variants/private/%"))
 	preview := pg.LATERAL(pg.SELECT(variants.ObjectKey).FROM(variants).
@@ -32,6 +35,7 @@ func (r *Postgres) PublishedAttachmentKey(ctx context.Context, ref domain.Publis
 			versions.ResourceID.EQ(uuidParam(ref.MaterialID)), versions.Version.GT(pg.Int64(0)),
 			bindings.ServiceName.EQ(contentService), bindings.FileID.EQ(uuidParam(ref.FileID)), bindings.DeletedAt.IS_NULL(),
 			files.Purpose.IN(contentImage, attachment, archive), files.Status.EQ(fileReady), files.DeletedAt.IS_NULL(),
+			pg.NOT(erasedOwner(files.OwnerUserID)),
 			files.Visibility.EQ(blobs.Visibility), blobs.ScanStatus.EQ(cleanScan), blobs.ScanVerified, blobs.DeletedAt.IS_NULL()))
 	var key string
 	err := queryRow(ctx, r.pool, stmt).Scan(&key)
